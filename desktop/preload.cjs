@@ -26,14 +26,24 @@ contextBridge.exposeInMainWorld("LCBDesktop", Object.freeze({
   captureWindow: (sourceId) => ipcRenderer.invoke("lcb:capture-window", sourceId),
   captureSource: (sourceId) => ipcRenderer.invoke("lcb:capture-window", sourceId),
   captureAndRecognizeWindow: (sourceId, recognitionRequest) => ipcRenderer.invoke("lcb:capture-recognize-window", { sourceId, recognitionRequest }),
+  readClipboardImage: () => ipcRenderer.invoke("lcb:read-clipboard-image"),
   matchNodeTemplates: (request) => ipcRenderer.invoke("lcb:match-node-templates", request),
   recognizeText: (request) => ipcRenderer.invoke("lcb:ocr-recognize", request),
   prepareRecognition: () => ipcRenderer.invoke("lcb:prepare-recognition"),
   releaseRecognitionWorkers: () => ipcRenderer.invoke("lcb:release-recognition-workers"),
   cvRuntimeStatus: () => ipcRenderer.invoke("lcb:cv-runtime-status"),
   chooseAssetFiles: () => ipcRenderer.invoke("lcb:choose-asset-files"),
+  inspectAssetFiles: (files) => ipcRenderer.invoke("lcb:inspect-asset-files", files),
   chooseAssetDirectory: () => ipcRenderer.invoke("lcb:choose-asset-directory"),
   processAssets: (request) => ipcRenderer.invoke("lcb:process-assets", request),
+  fetchAndImportOperators: (request) => ipcRenderer.invoke("lcb:fetch-and-import-operators", request),
+  onOperatorFetchProgress: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("lcb:operator-fetch-progress", listener);
+    return () => ipcRenderer.removeListener("lcb:operator-fetch-progress", listener);
+  },
+  deleteImportedAsset: (request) => ipcRenderer.invoke("lcb:delete-imported-asset", request),
   startBilibiliDanmaku: (roomId) => ipcRenderer.invoke("lcb:bilibili-danmaku-start", roomId),
   stopBilibiliDanmaku: () => ipcRenderer.invoke("lcb:bilibili-danmaku-stop"),
   onBilibiliDanmaku: (callback) => {

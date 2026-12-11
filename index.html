@@ -7,17 +7,45 @@
   <link rel="icon" type="image/png" href="assets/ui/lcb-icon.png">
   <link rel="stylesheet" href="styles.css?v=20261206-terminal-upper-left-hd">
   <link rel="stylesheet" href="ui/field-guide.css?v=20261203-blue-depth">
+  <link rel="stylesheet" href="ui/rhine-theme.css?v=20261211-rhine-v2">
 </head>
 <body>
+  <svg class="rl-curve-backdrop" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
+    <path d="M-210 705 C140 590 290 220 568 -113" stroke="currentColor" stroke-width="3" />
+    <path d="M1560 -80 C1340 280 1760 720 1498 1130" stroke="currentColor" stroke-width="3" />
+    <path d="M180 1120 C520 820 960 980 1320 680" stroke="currentColor" stroke-width="2" />
+    <circle cx="1450" cy="648" r="346" stroke="currentColor" stroke-width="2.5" />
+    <circle cx="1450" cy="648" r="348" stroke="currentColor" stroke-width="1.2" />
+  </svg>
   <dialog id="saveMenu" class="save-menu" aria-labelledby="saveMenuTitle">
     <div class="save-menu-layout">
       <header class="save-menu-intro">
+        <div class="rl-save-motif" aria-hidden="true">
+          <svg class="rl-save-orbit" viewBox="0 0 88 88" fill="none">
+            <circle cx="44" cy="44" r="36" stroke="var(--rl-grid)" stroke-width="1.2" />
+            <g class="rl-scan-rotor">
+              <circle cx="44" cy="44" r="36" stroke="var(--rl-brass)" stroke-width="1.6" stroke-dasharray="145 81" stroke-linecap="butt" />
+              <circle cx="44" cy="8" r="3" fill="var(--rl-accent-orange)" />
+            </g>
+            <svg x="20" y="29" width="48" height="29" viewBox="0 0 310 185" fill="none">
+              <path d="M84 42 C45 42 22 66 22 92.5 C22 119 45 143 84 143 C119 143 139 116 155 92.5 C171 69 191 42 226 42 C265 42 288 66 288 92.5 C288 119 265 143 226 143 C191 143 171 116 155 92.5 C139 69 119 42 84 42 Z" stroke="var(--rl-ink)" stroke-width="26" stroke-linecap="butt" pathLength="1" stroke-dasharray="0.9725 0.0275" stroke-dashoffset="-0.211" />
+              <path d="M84 72 V113 M63.5 92.5 H104.5" stroke="var(--rl-ink)" stroke-width="15" stroke-linecap="square" />
+              <path d="M205.5 92.5 H246.5" stroke="var(--rl-ink)" stroke-width="15" stroke-linecap="square" />
+            </svg>
+          </svg>
+          <div class="rl-save-motif-meta">
+            <span class="rl-brand-main">RHINE LAB</span>
+            <span class="rl-brand-sub">LCB-04 // SCIEN · ANALYSIS OS</span>
+          </div>
+        </div>
         <img src="assets/ui/old-tangled-cup-wordmark.webp" alt="老缠杯">
         <h1 id="saveMenuTitle" tabindex="-1" autofocus>黑流树海</h1>
+        <div class="rl-callout-rule" aria-hidden="true"></div>
         <p>追猎模拟小程序</p>
       </header>
       <section class="save-menu-panel" aria-labelledby="saveSlotsTitle">
         <h2 id="saveSlotsTitle">选择存档</h2>
+        <div class="rl-callout-rule rl-callout-rule-compact" aria-hidden="true"></div>
         <div id="saveSlots" class="save-slots"></div>
         <p id="saveMenuStatus" class="save-menu-status" role="status"></p>
       </section>
@@ -26,14 +54,32 @@
   <main class="app-shell">
     <header class="topbar">
       <div class="brand-lockup">
+        <button type="button" id="brandReturnToSaveMenu" class="rl-brand-home-btn" title="保存并返回存档主界面" aria-label="保存并返回存档主界面">
+          <svg class="rl-brand-emblem" viewBox="0 0 310 185" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M84 42 C45 42 22 66 22 92.5 C22 119 45 143 84 143 C119 143 139 116 155 92.5 C171 69 191 42 226 42 C265 42 288 66 288 92.5 C288 119 265 143 226 143 C191 143 171 116 155 92.5 C139 69 119 42 84 42 Z" stroke="currentColor" stroke-width="26" stroke-linecap="butt" pathLength="1" stroke-dasharray="0.9725 0.0275" stroke-dashoffset="-0.211" />
+            <path d="M84 72 V113 M63.5 92.5 H104.5" stroke="currentColor" stroke-width="15" stroke-linecap="square" />
+            <path d="M205.5 92.5 H246.5" stroke="currentColor" stroke-width="15" stroke-linecap="square" />
+          </svg>
+        </button>
         <img class="brand-mark" src="assets/ui/old-tangled-cup-wordmark.webp" alt="老缠杯">
         <h1>追猎模拟小程序<span id="demoEditionLabel" hidden> demo版</span></h1>
+        <div class="rl-brand-stack" aria-hidden="true">
+          <span class="rl-brand-stack-main">RHINE LAB // LCB-04</span>
+          <span class="rl-brand-stack-sub">SCIEN · ANALYSIS <strong>OS</strong></span>
+        </div>
       </div>
       <nav class="top-actions" aria-label="常用功能">
-        <button type="button" id="quickScreenshotButton" class="primary-button">截图识别</button>
+        <span id="rlSystemStatus" class="rl-status-pill" data-state="nominal" title="系统运行状态">
+          <i class="rl-dot" aria-hidden="true"></i>
+          <span id="rlSystemStatusText">SYS: NOMINAL</span>
+        </span>
+        <button type="button" id="rlThemeModeSwitch" class="rl-mode-switch" aria-pressed="false" title="切换莱茵生命夜间观测台 / 日间档案室模式">
+          <span class="rl-mode-dot" aria-hidden="true"></span>
+          <span id="rlThemeModeLabel">OBS // 夜间</span>
+        </button>
+        <button type="button" id="quickPasteSyncButton" class="primary-button" title="直接读取剪贴板图片并识别同步到地图">快捷粘贴</button>
+        <button type="button" id="topStopLiveCaptureButton" class="secondary-button" hidden>断开窗口</button>
         <button type="button" id="recognitionWorkbenchButton" class="secondary-button" data-open-dialog="recognitionDialog">识别工作台</button>
-
-        <button type="button" class="secondary-button" data-open-dialog="projectSupportDialog">关注项目</button>
         <button type="button" class="quiet-button" data-open-dialog="helpDialog">使用指引</button>
       </nav>
     </header>
@@ -71,17 +117,13 @@
           <nav class="app-menubar" aria-label="主菜单">
             <details class="app-menu" name="main-menu"><summary>会话</summary><div class="app-menu-popover" role="menu">
               <button type="button" role="menuitem" id="returnToSaveMenu">保存并返回主界面</button>
-              <button type="button" role="menuitem" data-open-dialog="controlDialog">追猎者控制…</button>
               <button type="button" role="menuitem" id="resetButton" title="重置玩家和追猎者">重置当前会话</button>
               <button type="button" role="menuitem" id="resetAllFloorsButton" class="is-danger">重置全部楼层…</button>
             </div></details>
-            <details class="app-menu" name="main-menu"><summary>角色</summary><div class="app-menu-popover" role="menu">
-              <button type="button" role="menuitem" data-open-dialog="operatorPickerDialog">选择玩家贴图…</button>
-              <button type="button" role="menuitem" id="importOperatorAssetsMenu">导入角色动画…</button>
-              <button type="button" role="menuitem" data-command="operator interact">播放角色互动</button>
-            </div></details>
+            <button type="button" class="app-menu-direct-button" id="openOperatorPickerButton" data-open-dialog="operatorPickerDialog">角色</button>
             <details class="app-menu" name="main-menu"><summary>追猎者</summary><div class="app-menu-popover" role="menu">
               <button type="button" role="menuitem" data-open-dialog="hunterPickerDialog">选择追猎者…</button>
+              <button type="button" role="menuitem" data-open-dialog="controlDialog">速度与高级控制…</button>
               <p class="hunter-control-readout" role="status">追猎控制：<span id="hunterControlMenuMode">自动</span></p>
               <button type="button" role="menuitem" id="hunterHoverPathMenu">预示位置：显示</button>
               <button type="button" role="menuitem" id="advanceButtonMenu">手动推进追猎者</button>
@@ -127,12 +169,6 @@
                 <option value="manual">手动</option>
                 <option value="full-manual">完全手动</option>
               </select>
-              <fieldset class="follow-bounce-options">
-                <legend>跟跳</legend>
-                <label><input id="followBounceActors" type="checkbox"> 角色与追猎者</label>
-                <label><input id="followBounceNodes" type="checkbox"> 所有地图节点</label>
-                <label><input id="followBounceMapUi" type="checkbox"> 所有地图 UI</label>
-              </fieldset>
             </section>
 
             <div class="map-left-stack">
@@ -140,11 +176,12 @@
               <section class="hunter-info-dock" id="hunterInfoDock" hidden aria-labelledby="mapHunterName">
                 <header class="hunter-info-heading">
                   <div class="hunter-info-avatars" id="mapHunterAvatars" aria-label="追猎者头像"></div>
-                  <h2 class="hunter-info-name" id="mapHunterName">猎犬 proto</h2>
+                  <h2 class="hunter-info-name rl-redaction-wrap" id="mapHunterName">猎犬 proto</h2>
                 </header>
+                <div class="rl-callout-rule rl-callout-rule-compact" aria-hidden="true"></div>
                 <div class="hunter-rule-area" id="mapHunterRuleArea">
-                  <p class="hunter-info-description" id="mapHunterDescription">线性追逐 · 每次 1 格</p>
-                  <button type="button" class="hunter-rule-more" id="mapHunterRuleMore" data-open-dialog="controlDialog" aria-haspopup="dialog" hidden>查看完整规则 →</button>
+                  <p class="hunter-info-description rl-redaction-wrap" id="mapHunterDescription">线性追逐 · 每次 1 格</p>
+                  <button type="button" class="hunter-rule-more" id="mapHunterRuleMore" data-open-dialog="controlDialog" aria-haspopup="dialog" hidden>速度与规则详情 →</button>
                 </div>
               </section>
             </div>
@@ -177,6 +214,57 @@
               </foreignObject>
             </g>
           </svg>
+          </div>
+          <div class="rl-stage-etch" aria-hidden="true">
+            <div class="rl-stage-plate">
+              <span class="rl-stage-plate-org">RHINE LAB, LLC.</span>
+              <span class="rl-stage-plate-id">SCIEN // OBS-04</span>
+            </div>
+            <svg class="rl-stage-vents" viewBox="0 0 96 20" fill="none">
+              <g stroke="currentColor" stroke-width="1.2">
+                <line x1="6" y1="18" x2="18" y2="2" />
+                <line x1="14" y1="18" x2="26" y2="2" />
+                <line x1="22" y1="18" x2="34" y2="2" />
+                <line x1="30" y1="18" x2="42" y2="2" />
+                <line x1="38" y1="18" x2="50" y2="2" />
+                <line x1="46" y1="18" x2="58" y2="2" />
+                <line x1="54" y1="18" x2="66" y2="2" />
+                <line x1="62" y1="18" x2="74" y2="2" />
+                <line x1="70" y1="18" x2="82" y2="2" />
+                <line x1="78" y1="18" x2="90" y2="2" />
+                <line x1="86" y1="18" x2="95" y2="6" />
+              </g>
+            </svg>
+          </div>
+          <div id="pursuitVignette" class="pursuit-vignette-overlay" aria-hidden="true" hidden>
+            <span class="pursuit-scanline"></span>
+            <span class="pursuit-corner pursuit-corner-tl"></span>
+            <span class="pursuit-corner pursuit-corner-tr"></span>
+            <span class="pursuit-corner pursuit-corner-bl"></span>
+            <span class="pursuit-corner pursuit-corner-br"></span>
+          </div>
+          <div id="pursuitAlertBanner" class="pursuit-alert-banner" role="alert" aria-live="assertive" hidden>
+            <span class="pursuit-alert-dot" aria-hidden="true"></span>
+            <div class="pursuit-alert-copy">
+              <span class="pursuit-alert-code">DEF // PURSUIT TRIGGERED</span>
+              <strong id="pursuitAlertTitle" class="pursuit-alert-title">追猎已触发</strong>
+              <span id="pursuitAlertDetail" class="pursuit-alert-detail">本层结束</span>
+            </div>
+            <button type="button" id="pursuitAlertDismiss" class="pursuit-alert-dismiss" aria-label="关闭追猎动画与警戒横幅" title="关闭追猎动画与警戒横幅">×</button>
+          </div>
+          <div id="pursuitImpactOverlay" class="pursuit-impact-overlay" aria-hidden="true" hidden>
+            <div class="pursuit-impact-band">
+              <div class="pursuit-impact-stripe pursuit-impact-stripe-top"></div>
+              <div class="pursuit-impact-body">
+                <span class="pursuit-impact-kicker">RHINE LAB // DEF-ALERT · CODE RED</span>
+                <div class="pursuit-impact-headline">
+                  <span class="pursuit-impact-title">追猎触发</span>
+                  <span class="pursuit-impact-sub">PURSUIT TRIGGERED</span>
+                </div>
+                <p id="pursuitImpactMeta" class="pursuit-impact-meta">追猎已触发 · 本层结束</p>
+              </div>
+              <div class="pursuit-impact-stripe pursuit-impact-stripe-bottom"></div>
+            </div>
           </div>
           <div class="counter-map-hud">
             <div class="counter-map-frame">
@@ -288,9 +376,11 @@
             </label>
             <div class="counter-draw-controls">
               <button id="drawCounterItem" class="primary-button" type="button">抽取道具</button>
-              <button id="counterDrawAnimation" class="secondary-button" type="button" aria-pressed="true">动画 <span aria-hidden="true">开</span></button>
             </div>
-            <button id="counterFlashToggle" class="secondary-button counter-flash-toggle" type="button" aria-pressed="true">闪光特效 <span aria-hidden="true">开</span></button>
+            <div class="counter-toggle-row">
+              <button id="counterDrawAnimation" class="secondary-button" type="button" aria-pressed="true">动画 <span aria-hidden="true">开</span></button>
+              <button id="counterFlashToggle" class="secondary-button counter-flash-toggle" type="button" aria-pressed="true">闪光特效 <span aria-hidden="true">开</span></button>
+            </div>
             <p id="counterStatus" class="counter-status" role="status"></p>
           </section>
           <section id="summonerMineControls" class="hunter-interaction-card counter-tools" hidden aria-labelledby="summonerMineTitle">
@@ -369,13 +459,13 @@
               <button type="button" class="primary-button" id="zubaCorrectButton">回答正确</button>
             </div>
           </section>
+          <details class="hunter-interaction-card right-event-log-card" id="rightEventLogCard" open>
+            <summary><span>最近动态</span><button type="button" class="text-button" id="clearLogButton">清空</button></summary>
+            <ol class="event-log" id="eventLog"></ol>
+            <p class="helper-text event-log-empty">暂无操作记录</p>
+          </details>
           </div>
           </aside>
-          <section class="window-capture-dock" aria-label="窗口同步">
-            <span id="windowCaptureStatus" role="status"></span>
-            <button class="secondary-button" id="stopLiveCaptureButton" type="button" hidden>断开窗口</button>
-            <button class="primary-button" id="captureLiveFrameButton" type="button" aria-describedby="windowCaptureStatus"><span>连接窗口</span></button>
-          </section>
           <section id="mapNodeLegend" class="map-node-legend" aria-labelledby="mapNodeLegendTitle" hidden>
             <h2 id="mapNodeLegendTitle">地图节点</h2>
             <ol id="mapNodeLegendList"></ol>
@@ -392,17 +482,12 @@
       <button class="dialog-close" data-close-dialog aria-label="关闭追猎控制台">×</button>
       <aside class="control-panel">
         <div class="panel-heading">
-          <h2 id="controlDialogTitle">追猎者控制</h2>
+          <h2 id="controlDialogTitle">速度与高级控制</h2>
         </div>
 
         <div class="hunter-card">
           <div class="hunter-card-top"><span class="hunter-icon">✦</span><div><strong id="hunterName">猎犬 proto</strong><small id="hunterRule">线性追逐 · 每次 1 格</small></div></div>
-        </div>
-
-        <div class="control-group hunter-picker-group">
-          <div class="group-label"><span>追猎者类型</span></div>
-          <select id="hunterSelect" class="hunter-select" aria-label="选择追猎者类型"></select>
-          <button class="secondary-button hunter-gacha-launch" id="hunterGachaButton" title="按本层概率随机抽取追猎者">✧ <span>随机抽取本层追猎者</span></button>
+          <button type="button" class="secondary-button" data-open-dialog="hunterPickerDialog">更换追猎者…</button>
         </div>
 
         <div class="control-group hunter-speed-group">
@@ -440,12 +525,6 @@
         <button class="secondary-button" id="randomMarkersButton">随机生成测试节点</button><button class="secondary-button" id="clearMarkersButton">清除调试标记</button><button class="secondary-button" id="twistModeButton">新建曲折密道</button>
       </div>
       <p class="helper-text" id="debugStatus" aria-live="polite">地图调试工具已就绪。</p>
-      <details class="control-group event-log-group">
-        <summary>事件记录</summary>
-        <button type="button" class="text-button" id="clearLogButton">清空记录</button>
-        <ol class="event-log" id="eventLog"></ol>
-        <p class="helper-text event-log-empty">暂无事件记录</p>
-      </details>
     </aside>
   </dialog>
   <dialog id="mapOptionsDialog" class="control-dialog" aria-labelledby="mapOptionsTitle">
@@ -462,6 +541,13 @@
         <label class="monitor-field">难度 N<input id="areaLevel" type="number" min="0" max="20" value="0" inputmode="numeric"></label>
         <button class="secondary-button" id="areaCenterButton">选择实托邦中心</button><button class="secondary-button" id="clearAreaButton">清除实托邦</button>
       </div>
+      <div class="control-group">
+        <div class="group-label"><span>音乐跟跳动画</span></div>
+        <p class="helper-text">播放背景音乐时，勾选的元素会随节拍轻度律动。</p>
+        <label class="toggle-row" for="followBounceActors"><input id="followBounceActors" type="checkbox"> 角色与追猎者</label>
+        <label class="toggle-row" for="followBounceNodes"><input id="followBounceNodes" type="checkbox"> 所有地图节点</label>
+        <label class="toggle-row" for="followBounceMapUi"><input id="followBounceMapUi" type="checkbox"> 所有地图 UI</label>
+      </div>
     </aside>
   </dialog>
   <dialog id="uiStyleDialog" class="picker-dialog" aria-labelledby="uiStyleTitle">
@@ -469,35 +555,69 @@
     <h2 id="uiStyleTitle">UI 风格</h2>
     <label class="picker-field">配色
       <select id="uiStyle" class="hunter-select">
-        <option value="original" selected>原配色</option>
+        <option value="rhine" selected>莱茵生命 · 夜间观测台</option>
+        <option value="rhine-archival">莱茵生命 · 日间档案室</option>
+        <option value="original">原配色</option>
         <option value="dark">黑底白字</option>
         <option value="blue">蓝影</option>
         <option id="intrusiveUiStyle" value="light" disabled hidden>侵入式调用 · 白底黑字</option>
       </select>
     </label>
   </dialog>
-  <dialog id="operatorPickerDialog" class="picker-dialog" aria-labelledby="operatorPickerTitle">
-    <button class="dialog-close" data-close-dialog aria-label="关闭角色选择">×</button>
-    <h2 id="operatorPickerTitle">选择玩家贴图</h2>
-    <label class="picker-field">角色<select id="operatorCharacterSelectMenu" class="hunter-select"></select></label>
-    <label class="picker-field">皮肤<select id="operatorSelectMenu" class="hunter-select"></select></label>
-    <button type="button" class="primary-button" id="confirmOperatorSelectionMenu"><span>确认切换</span><b>✓</b></button>
-    <button type="button" class="secondary-button" id="setDefaultOperator">设为默认贴图</button>
-    <button type="button" class="secondary-button" id="importOperatorAssetsButton">导入角色动画…</button>
-    <p class="helper-text">右键地图中的玩家也可以快速切换贴图。</p>
+  <dialog id="operatorPickerDialog" class="picker-dialog operator-picker-dialog" aria-labelledby="operatorPickerTitle">
+    <div class="operator-picker-head">
+      <div class="operator-picker-title-group">
+        <h2 id="operatorPickerTitle">选择角色</h2>
+        <span id="operatorRosterCount" class="helper-text" role="status"></span>
+      </div>
+      <input id="operatorRosterSearch" class="operator-roster-search" type="search" placeholder="搜索角色名称…" autocomplete="off" aria-label="搜索角色">
+      <button class="dialog-close" data-close-dialog aria-label="关闭角色选择">×</button>
+    </div>
+    <div id="operatorCharacterGrid" class="operator-character-grid" role="listbox" aria-label="可选角色列表"></div>
+    <section id="operatorSkinPanel" class="operator-skin-panel" aria-label="角色皮肤">
+      <div class="operator-skin-meta">
+        <strong id="operatorSelectedName">未选择角色</strong>
+        <span id="operatorSkinCount" class="helper-text"></span>
+      </div>
+      <div id="operatorSkinList" class="operator-skin-list" role="radiogroup" aria-label="选择皮肤"></div>
+    </section>
+    <footer class="operator-picker-footer">
+      <button type="button" class="quiet-button operator-import-corner" id="importOperatorAssetsButton">+ 导入新角色…</button>
+      <div class="operator-picker-actions">
+        <button type="button" class="primary-button" id="confirmOperatorSelectionMenu"><span>确认切换</span><b>✓</b></button>
+      </div>
+    </footer>
+    <div id="operatorContextMenu" class="operator-context-menu" role="menu" hidden>
+      <p id="operatorContextTitle" class="operator-context-title"></p>
+      <button type="button" role="menuitem" id="operatorCtxSelect">切换使用</button>
+      <button type="button" role="menuitem" id="operatorCtxSetDefault">设为默认角色</button>
+      <button type="button" role="menuitem" id="operatorCtxDelete" class="is-danger">删除角色…</button>
+    </div>
+    <select id="operatorCharacterSelectMenu" hidden aria-hidden="true"></select>
+    <select id="operatorSelectMenu" hidden aria-hidden="true"></select>
   </dialog>
   <dialog id="assetToolsDialog" class="picker-dialog asset-tools-dialog" aria-labelledby="assetToolsTitle">
     <button class="dialog-close" data-close-dialog aria-label="关闭素材管理">×</button>
-    <h2 id="assetToolsTitle">素材管理与白边处理</h2>
-    <p class="helper-text">批量选择 WebM。可识别文件名中的角色、皮肤和动作，并尝试去除纯色背景。相同动画槽自动替换，Start 和 Die 会跳过。</p>
+    <h2 id="assetToolsTitle">导入与素材管理</h2>
+    <section id="onlineOperatorFetchBox" class="online-operator-fetch-box" aria-labelledby="onlineOperatorFetchTitle" hidden>
+      <div class="online-operator-fetch-head">
+        <strong id="onlineOperatorFetchTitle">在线抓取干员（PRTS 自动渲染并保存 .zip）</strong>
+        <label class="toggle-row online-operator-force-toggle" for="onlineOperatorForce"><input id="onlineOperatorForce" type="checkbox"> 覆盖已有素材包重新抓取</label>
+      </div>
+      <div class="online-operator-fetch-row">
+        <input id="onlineOperatorInput" type="text" placeholder="输入干员昵称（多个用空格分隔；皮肤写 银灰:约克的寒风）" autocomplete="off" aria-label="要抓取的干员名称">
+        <button type="button" class="primary-button" id="onlineOperatorFetchButton">在线抓取并导入</button>
+      </div>
+      <p class="helper-text online-operator-fetch-status" id="onlineOperatorFetchStatus" role="status" aria-live="polite">输入干员名后自动连接 PRTS 下载、渲染 10px 白边并存入「角色素材包」目录，可离线复用。</p>
+    </section>
+    <p class="helper-text">从本地文件导入：支持直接多选「角色素材包（.zip）」（预描边包可秒级入库），也可批量选择 WebM（如「莫菲丝-默认-Relax-x1.webm」）。相同动画槽自动替换，Start 和 Die 会跳过。</p>
     <div class="asset-tool-grid">
-      <label class="picker-field">处理方式<select id="assetProcessMode"><option value="import">导入并更新素材清单</option><option value="outline">仅生成描边文件</option></select></label>
-      <label class="picker-field">素材类别<select id="assetProcessCollection"><option value="operators">角色</option><option value="hunters">追猎者</option></select></label>
+      <label class="picker-field asset-advanced-field">处理方式<select id="assetProcessMode"><option value="import">导入并更新素材清单</option><option value="outline">仅生成描边文件</option></select></label>
+      <label class="picker-field asset-advanced-field">素材类别<select id="assetProcessCollection"><option value="operators">角色</option><option value="hunters">追猎者</option></select></label>
       <div class="asset-manual-identity" id="assetManualIdentityFields" hidden>
         <label class="picker-field">素材编号<input id="assetProcessId" type="text" placeholder="例如 proto"></label>
         <label class="picker-field">显示名称<input id="assetProcessDisplayName" type="text" placeholder="追猎者显示名称"></label>
       </div>
-      <label class="picker-field">动画槽位<input id="assetProcessSlot" type="text" value="default" placeholder="default / idle / move"></label>
       <label class="picker-field">描边宽度<input id="assetProcessRadius" type="number" min="1" max="16" value="10"></label>
     </div>
     <div class="asset-tool-actions"><button class="secondary-button" id="chooseAssetFilesButton">批量选择素材文件</button><button class="secondary-button" id="chooseAssetDirectoryButton" hidden>选择输出目录</button><button class="primary-button" id="processAssetButton">开始处理</button></div>
@@ -521,11 +641,11 @@
       <button type="button" class="primary-button" id="reopenOnboarding">点击进行新手指引</button>
     </header>
     <div class="guide-layout"><nav class="guide-nav" aria-label="指引目录"><button type="button" data-guide="0" aria-controls="guidePage0" aria-pressed="true">核心玩法</button><button type="button" data-guide="1" aria-controls="guidePage1" aria-pressed="false">追猎者控制</button><button type="button" data-guide="2" aria-controls="guidePage2" aria-pressed="false">地图编辑</button><button type="button" data-guide="3" aria-controls="guidePage3" aria-pressed="false">截图识别</button><button type="button" data-guide="4" aria-controls="guidePage4" aria-pressed="false">窗口同步</button><button type="button" data-guide="5" aria-controls="guidePage5" aria-pressed="false">角色与素材</button><button type="button" data-guide="6" aria-controls="guidePage6" aria-pressed="false">按键</button><button type="button" data-guide="7" aria-controls="guidePage7" aria-pressed="false">问题反馈</button><button type="button" data-guide="8" aria-controls="guidePage8" aria-pressed="false">制作者名单</button></nav><div><article id="guidePage0" class="guide-page" aria-labelledby="guideHeading0"><h3 tabindex="-1" id="guideHeading0">黑流树海怎么玩</h3><p>本工具用于记录「老缠杯#4 黑流树海追猎赛季」的地图、行动力和追猎者行动。</p><ol><li><strong>游戏目标与场景</strong><p>参赛者驾驶机械师鹿爸进入黑流树海救回米格鲁。使用集成战略「沉沦者的黑流树海」N10 及以上作为场景，开局分队和干员不做限制。</p></li><li><strong>进入新楼层</strong><p>第一层「玻利瓦尔肤层」是安全区，不刷新追猎者。通过第一层后，每进入新层，地图会在距离玩家最远的位置生成一只随机追猎者。第六层改为固定生成三个位置的猎犬 proto。</p></li><li><strong>完成一次行动</strong><p>点击地图上的可达节点移动玩家。点击主地图上的当前位置可原地行动，每次消耗 1 点行动力并推进一个追猎回合。玩家每移动一步，追猎者按自己的规则移动一步。大多数追猎者会沿地图尽量靠近玩家，追猎者可以通过「曲折密道」传送。</p></li><li><strong>被追上怎么办</strong><p>玩家和追猎者同格时，立即放弃剩余行动力并进入追猎作战。部分追猎者会提供额外选项。进入「误入奇境」树洞后，洞内每移动一步，外部追猎者也会移动一步；追猎者堵住洞口时，离开树洞会立即进入追猎。</p></li><li><strong>熄日余径</strong><p>进入结局 4 路线后，每层「熄日余径」会额外生成一只猎犬 proto。玩家在小岛移动时，主岛追猎者仍会尝试靠近，并在规则允许时登上小岛。</p></li></ol><aside><strong>回合核对</strong><p>每次移动前看左侧「作战阶段」的回合和行动方。动画结算完成后再进行下一步。</p></aside></article>
-<article id="guidePage1" class="guide-page" aria-labelledby="guideHeading1" hidden><h3 tabindex="-1" id="guideHeading1">主要按钮与操作</h3><p>第一次使用时按下面顺序操作即可开始一局。</p><ol><li><strong>楼层、构造与地图区域</strong><p>顶部罗马数字切换楼层，「构造」选择当前地图模板。「开启余径」可在主地图旁显示余径，截图和窗口同步可自动识别余径。</p></li><li><strong>准备阶段按钮</strong><p>点左侧「抽取本层追猎者」播放抽取滚轮，窗口关闭后即可查看结果。再次点击同一按钮可重抽。「自动分布」按规则放置棋子。也可以把左侧棋子拖到地图节点。完成后点「正式开始」。</p></li><li><strong>作战阶段信息</strong><p>正式开始后左侧显示当前回合和当前行动方。手动控制时，轮到追猎者可直接点击地图目标，也可以点右侧「按规则自动移动」。</p></li><li><strong>反制道具</strong><p>右侧「抽取道具」获得补偿道具，地图右上角道具栏显示持有物。地雷部署到节点。追猎者经过时会停下并眩晕 2 回合，加工品直线移动也会触发。玩家落在该格时会拆除地雷。闪光弹使全屏追猎者眩晕 2 回合。眩晕期间暂停敌方回合计数和相关能力。已发出的火球仍会移动并命中。不死图腾在被追猎时抵消追猎并提供 2 回合无敌。道具栏最多同时持有 3 件。</p></li><li><strong>顶部功能</strong><p>「截图识别」读取游戏截图，将节点同步到识别出的构造。「识别工作台」查看识别结果。「使用指引」重新打开本教程。地图菜单中的「地图窗口内全屏」适合只看地图和道具栏。</p></li></ol><aside><strong>建议流程</strong><p>选择楼层与构造 → 部署追猎者 → 正式开始 → 点击节点移动 → 等待追猎结算 → 检查左侧作战信息 → 需要时使用反制道具。</p></aside></article>
+<article id="guidePage1" class="guide-page" aria-labelledby="guideHeading1" hidden><h3 tabindex="-1" id="guideHeading1">主要按钮与操作</h3><p>第一次使用时按下面顺序操作即可开始一局。</p><ol><li><strong>楼层、构造与地图区域</strong><p>顶部罗马数字切换楼层，「构造」选择当前地图模板。「开启余径」可在主地图旁显示余径，截图和窗口同步可自动识别余径。</p></li><li><strong>准备阶段按钮</strong><p>点左侧「抽取本层追猎者」播放抽取滚轮，窗口关闭后即可查看结果。再次点击同一按钮可重抽。「自动分布」按规则放置棋子。也可以把左侧棋子拖到地图节点。完成后点「正式开始」。</p></li><li><strong>作战阶段信息</strong><p>正式开始后左侧显示当前回合和当前行动方。手动控制时，轮到追猎者可直接点击地图目标，也可以点右侧「按规则自动移动」。</p></li><li><strong>反制道具</strong><p>右侧「抽取道具」获得补偿道具，地图右上角道具栏显示持有物。地雷部署到节点。追猎者经过时会停下并眩晕 2 回合，加工品直线移动也会触发。玩家落在该格时会拆除地雷。闪光弹使全屏追猎者眩晕 2 回合。眩晕期间暂停敌方回合计数和相关能力。已发出的火球仍会移动并命中。不死图腾在被追猎时抵消追猎并提供 2 回合无敌。道具栏最多同时持有 3 件。</p></li><li><strong>顶部功能</strong><p>「快捷粘贴 / 立即同步」可在工作台顶部开关中切换：快捷粘贴模式直接读取剪贴板图片并同步；快捷同步窗口模式可一键连接或同步游戏窗口。「识别工作台」用于查看预览与明细。「使用指引」重新打开本教程。地图菜单中的「地图窗口内全屏」适合只看地图和道具栏。</p></li></ol><aside><strong>建议流程</strong><p>选择楼层与构造 → 部署追猎者 → 正式开始 → 点击节点移动 → 等待追猎结算 → 检查左侧作战信息 → 需要时使用反制道具。</p></aside></article>
 <article id="guidePage2" class="guide-page" aria-labelledby="guideHeading2" hidden><h3 tabindex="-1" id="guideHeading2">修改节点、标记和道路</h3><p>先确认楼层与构造，再从「地图与工具」打开节点调试模式和调试工具。</p><ol><li><strong>替换节点</strong><p>打开「地图与工具 → 进入节点调试模式」。从左侧拖动类型到目标节点，或先选类型再点击节点。再次切换即可退出。</p></li><li><strong>放置调试标记</strong><p>在「地图与工具 → 调试工具与事件记录」里选择标记类型，点「选择地图空节点放置标记」，再点击目标。标记和节点类型可以分别管理。</p></li><li><strong>建立曲折密道</strong><p>在同一工具中选择「新建曲折密道」，按地图提示依次指定两端。「完整地图视图」可帮你找回画面范围。</p></li></ol></article>
-<article id="guidePage3" class="guide-page" aria-labelledby="guideHeading3" hidden><h3 tabindex="-1" id="guideHeading3">把截图同步到地图</h3><p>从静态截图识别地图节点。玩家位置和行动力可在工作台核对。</p><ol><li><strong>选取截图</strong><p>点顶部「截图识别」选择原始游戏截图。尽量让地图和楼层信息完整可见，等待工作台返回结果。</p></li><li><strong>校准区域</strong><p>有黑边或窗口边框时，点「框选游戏区域」，在预览中拖出游戏画面并松开。区域下拉框可切回原始画面或自动 16:9。</p></li><li><strong>核对并应用</strong><p>核对楼层和构造候选，再点「同步到地图」更新节点。高置信度结果默认自动同步，也可以关闭自动同步后手动核对并应用。</p></li></ol><aside><strong>结果不确定时</strong><p>检查截图是否停在地图上，重新框选并识别。如同步的是其他构造，切换到对应楼层和构造即可查看。</p></aside></article>
-<article id="guidePage4" class="guide-page" aria-labelledby="guideHeading4" hidden><h3 tabindex="-1" id="guideHeading4">按需读取游戏窗口</h3><p>每次主动同步读取一张当前画面，可以在两次移动之间随时停下。</p><ol><li><strong>连接来源</strong><p>点地图右下「连接窗口」，或在识别工作台切换至「窗口画面」。从列表选择游戏窗口并连接；找不到时点「刷新窗口」。</p></li><li><strong>触发一次同步</strong><p>在游戏中停在地图上，点「立即同步」或按 Ctrl+Shift+F8。桌面版连接后可在游戏窗口使用此键；网页版需焦点在辅助页。</p></li><li><strong>检查变化</strong><p>在对应构造上查看更新的节点。玩家棋子由你在地图上移动，追猎按手动操作结算。</p></li></ol><aside><strong>换窗口</strong><p>先断开旧窗口，再连接新的来源。窗口带边框时，可在工作台使用「预览并框选来源」。</p></aside></article>
-<article id="guidePage5" class="guide-page" aria-labelledby="guideHeading5" hidden><h3 tabindex="-1" id="guideHeading5">导入自己的角色动画</h3><p>角色名、皮肤名、动作名共同决定素材槽位。</p><ol><li><strong>准备文件</strong><p>建议使用透明 VP8/VP9 WebM。例：羽毛笔-默认-Relax-x1.webm 与 羽毛笔-默认-Move-x1.webm 会归到同一套皮肤。</p><p>可以在 PRTS 上下载干员模型，建议选择基建模型及对应动作。</p></li><li><strong>检查分类</strong><p>从「角色 → 导入角色动画」打开素材管理，选「导入并更新素材清单」和「角色」，批量选文件后检查角色、皮肤和动作预览。</p></li><li><strong>导入并试播</strong><p>点「开始处理」。在「选择玩家贴图」中确认新皮肤，分别移动和播放互动检查各槽位。缺少的动作会使用角色可用的替代片段。</p></li></ol><aside><strong>存储位置</strong><p>桌面版把导入保存在当前用户的应用数据目录。网页版保存在当前站点的浏览器存储中；清除站点数据会移除这些素材。</p></aside></article>
+<article id="guidePage3" class="guide-page" aria-labelledby="guideHeading3" hidden><h3 tabindex="-1" id="guideHeading3">把截图同步到地图</h3><p>从静态截图或剪贴板识别地图节点。玩家位置和行动力可在工作台核对。</p><ol><li><strong>选取截图</strong><p>可点顶部「快捷粘贴」直接读取剪贴板并同步；也可打开「识别工作台」，在本地截图模式下按 Ctrl+V、点「剪贴板导入」或「选择截图」导入。</p></li><li><strong>校准区域</strong><p>有黑边或窗口边框时，点「框选游戏区域」，在预览中拖出游戏画面并松开。区域下拉框可切回原始画面或自动 16:9。</p></li><li><strong>核对并应用</strong><p>核对楼层和构造候选，再点「同步到地图」更新节点并自动关闭工作台。高置信度结果默认自动同步，也可以关闭自动同步后手动核对并应用。</p></li></ol><aside><strong>结果不确定时</strong><p>检查截图是否停在地图上，重新框选并识别。如同步的是其他构造，切换到对应楼层和构造即可查看。</p></aside></article>
+<article id="guidePage4" class="guide-page" aria-labelledby="guideHeading4" hidden><h3 tabindex="-1" id="guideHeading4">按需读取游戏窗口</h3><p>每次主动同步读取一张当前画面，可以在两次移动之间随时停下。</p><ol><li><strong>连接来源</strong><p>打开「识别工作台」，将右上角快捷开关切为「快捷同步窗口」（或将识别来源切到「窗口画面」）。从列表选择游戏窗口并连接；找不到时点「刷新窗口」。</p></li><li><strong>触发一次同步</strong><p>在游戏中停在地图上，点顶部「立即同步」或按 Ctrl+Shift+F8。桌面版连接后可在游戏窗口使用此键；需要换窗口时点顶部「断开窗口」。</p></li><li><strong>检查变化</strong><p>在对应构造上查看更新的节点。玩家棋子由你在地图上移动，追猎按手动操作结算。</p></li></ol><aside><strong>换窗口</strong><p>先点顶部「断开窗口」，再连接新的来源。窗口带边框时，可在工作台使用「预览并框选来源」。</p></aside></article>
+<article id="guidePage5" class="guide-page" aria-labelledby="guideHeading5" hidden><h3 tabindex="-1" id="guideHeading5">导入自己的角色动画</h3><p>角色名、皮肤名、动作名共同决定素材槽位。</p><ol><li><strong>准备文件</strong><p>建议使用透明 VP8/VP9 WebM。例：羽毛笔-默认-Relax-x1.webm 与 羽毛笔-默认-Move-x1.webm 会归到同一套皮肤。</p><p>可以在 PRTS 上下载干员模型，建议选择基建模型及对应动作。</p></li><li><strong>检查分类</strong><p>点击顶部工具栏「角色」打开选择面板，点击左下角「+ 导入新角色…」，批量选文件后检查识别出的角色、皮肤和动作预览。</p></li><li><strong>导入并试播</strong><p>点「开始处理」。在「选择角色」面板中选中对应角色与皮肤后确认切换即可使用。缺少的动作会使用角色可用的替代片段。</p></li></ol><aside><strong>存储位置</strong><p>桌面版把导入保存在当前用户的应用数据目录。网页版保存在当前站点的浏览器存储中；清除站点数据会移除这些素材。</p></aside></article>
 <article id="guidePage6" class="guide-page" aria-labelledby="guideHeading6" hidden><h3 tabindex="-1" id="guideHeading6">按键</h3><p>打开「地图与工具」中的「快捷键设置」，可以按自己的习惯调整操作按键。</p><ol><li><strong>修改快捷键</strong><p>点击操作右侧显示的按键，再按下新的组合键即可完成修改。</p></li><li><strong>取消或解除绑定</strong><p>按 Esc 取消当前录入；使用「清除」可以解除该操作的按键绑定。</p></li><li><strong>处理按键冲突</strong><p>如果组合键已被其他操作占用，设置界面会显示冲突信息。可以选择其他组合键，或为占用它的操作重新绑定。</p></li><li><strong>恢复默认设置</strong><p>点击「恢复默认快捷键」即可还原初始按键。</p></li></ol></article>
 <article id="guidePage7" class="guide-page" aria-labelledby="guideHeading7" hidden>
   <h3 tabindex="-1" id="guideHeading7">问题反馈</h3>
@@ -631,21 +751,6 @@
 </article>
 </div></div>
   </dialog>
-  <dialog id="projectSupportDialog" class="picker-dialog project-support-dialog" aria-labelledby="projectSupportTitle">
-    <button class="dialog-close" data-close-dialog aria-label="关闭关注项目">×</button>
-    <h2 id="projectSupportTitle">关注项目</h2>
-    <div class="project-support-options">
-      <section class="project-support-card" aria-labelledby="projectSupportGithub">
-        <h3 id="projectSupportGithub">项目主页</h3>
-        <a href="https://github.com/u2003yuge/LCBAssistant" target="_blank" rel="noopener noreferrer">github.com/u2003yuge/LCBAssistant</a>
-        <p>喜欢这个项目的话，欢迎到 GitHub 点亮 Star。</p>
-      </section>
-      <section class="project-support-card" aria-labelledby="projectSupportFeedback">
-        <h3 id="projectSupportFeedback">问题与建议</h3>
-        <p>遇到 bug 或有内容建议时，欢迎<a href="https://vcnbjpw1okol.feishu.cn/share/base/form/shrcnBER1RW0kFZ5g1DrF9Sdv0c" target="_blank" rel="noopener noreferrer">填写反馈问卷</a>。</p>
-      </section>
-    </div>
-  </dialog>
   <dialog id="shortcutsDialog" class="picker-dialog shortcut-dialog" aria-labelledby="shortcutsTitle">
     <button class="dialog-close" data-close-dialog aria-label="关闭快捷键设置">×</button>
     <h2 id="shortcutsTitle">快捷键设置</h2>
@@ -671,9 +776,16 @@
     <div class="recognition-body">
     <div class="recognition-controls">
       <label class="monitor-field" for="recognitionMode">识别来源 <select id="recognitionMode"><option value="manual">手动控制</option><option value="screenshot">本地截图</option><option value="auto">窗口画面</option></select></label>
-      <button type="button" class="primary-button compact" id="screenshotPicker">选择截图</button>
+      <button type="button" class="primary-button compact" id="clipboardScreenshotButton" title="读取剪贴板中的图片并识别 (Ctrl+V)" aria-keyshortcuts="Control+V">剪贴板导入</button>
+      <button type="button" class="secondary-button compact" id="screenshotPicker">选择截图</button>
       <label class="monitor-field frame-control" for="recognitionCropMode">区域 <select id="recognitionCropMode"><option value="auto">自动 16:9</option><option value="manual">手动框选</option><option value="original">原始画面</option></select></label>
       <button class="secondary-button compact-crop frame-control" id="manualCropButton">框选游戏区域</button>
+      <label class="quick-sync-switch" for="quickSyncModeSwitch" title="切换右上角快捷按钮的默认模式">
+        <span class="quick-sync-switch-label" data-mode="clipboard">快捷粘贴</span>
+        <input id="quickSyncModeSwitch" type="checkbox" role="switch" aria-label="顶栏快捷按钮切换为快捷同步窗口">
+        <span class="quick-sync-switch-track" aria-hidden="true"></span>
+        <span class="quick-sync-switch-label" data-mode="window">快捷同步窗口</span>
+      </label>
     </div>
     <div class="recognition-source-row monitor-control" hidden>
       <select id="windowSourceSelect" aria-label="选择要同步的程序窗口或屏幕"><option value="">选择窗口或屏幕</option></select>
@@ -716,7 +828,8 @@
         <div class="recognition-warning" id="recognitionWarnings">等待图像。低置信度结果不会影响当前模拟。</div>
       </section>
     </div>
-    <section class="recognition-analysis" aria-label="识别明细">
+    <details class="recognition-analysis" id="recognitionAnalysisDetails" aria-label="识别明细">
+      <summary class="recognition-analysis-summary">识别明细（展开查看构造候选与逐槽位核对）</summary>
       <div class="recognition-section-head">
         <div><h3>识别健康概览</h3></div>
         <label class="monitor-field" for="recognitionNodeFilter">节点筛选 <select id="recognitionNodeFilter"><option value="all">全部槽位</option><option value="nonempty">非空节点</option><option value="confirmed">已确认</option><option value="review">待确认 / 冲突</option></select></label>
@@ -733,7 +846,7 @@
         </section>
       </div>
       <p class="recognition-benchmark-note">调试口径：逐固定网格槽位展示结果；unknown、ambiguous 与 OCR/模板冲突不会被静默折算为空节点。数据集准确率仍以离线评测报告为准。</p>
-    </section>
+    </details>
     </div>
     <footer class="recognition-footer">
       <span id="recognitionStatus" role="status">等待图像</span>

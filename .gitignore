@@ -49,3 +49,7 @@ desktop/bin/.build/
 /tools/test-webmwriter.mjs
 /a1ee43bba9831ac45356ed2e07b03773.png
 /*-x1.webm
+
+# Local editor logs and runtime fetcher cache
+/Typora_Hook_Log.txt
+/tools/operator-packager/char-id-cache.json

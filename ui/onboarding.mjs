@@ -2,7 +2,7 @@ const SEEN_KEY = "lcb-assistant.onboarding.v1";
 const find = (selector) => document.querySelector(selector);
 const opened = (id) => Boolean(document.getElementById(id)?.open);
 const closeButton = (id) => '#' + id + ' [data-close-dialog]';
-const roleMenu = '.app-menu:has(#importOperatorAssetsMenu) > summary';
+const roleButton = "#openOperatorPickerButton";
 const useItem = '#useCounterItem';
 
 function guideSteps({ read, mapNode }) {
@@ -124,9 +124,10 @@ function guideSteps({ read, mapNode }) {
       action: "#nodeContextMenu .node-context-option",
     },
     {
-      title: "导入游戏截图", target: "#quickScreenshotButton",
-      text: "点击「截图识别」，选择一张含有完整地图和楼层信息的游戏截图。",
-      done: () => opened("recognitionDialog") && read().recognitionMode === "screenshot",
+      title: "快捷导入截图", target: "#quickPasteSyncButton",
+      text: "点击「快捷粘贴」可直接读取剪贴板图片并同步；也可点击「识别工作台」导入本地截图或核对节点。",
+      done: () => (opened("recognitionDialog") && read().recognitionMode === "screenshot")
+        || Boolean(read().recognitionSnapshot),
     },
     {
       title: "核对识别并同步", target: "#applyRecognitionButton",
@@ -141,8 +142,8 @@ function guideSteps({ read, mapNode }) {
       done: closes("recognitionDialog"),
     },
     {
-      title: "打开窗口连接", target: "#captureLiveFrameButton",
-      text: "点击地图底部「连接窗口」，打开真实的窗口来源列表。",
+      title: "打开窗口连接", target: "#recognitionWorkbenchButton",
+      text: "打开「识别工作台」，将识别来源切到「窗口画面」（或在工作台开关切为「快捷同步窗口」）。",
       available: () => !read().monitoring,
       done: () => opened("recognitionDialog") && read().recognitionMode === "auto",
     },
@@ -160,49 +161,49 @@ function guideSteps({ read, mapNode }) {
     },
     {
       title: "关闭窗口工作台", target: closeButton("recognitionDialog"),
-      text: "现在可以关闭工作台并继续。需要时可从地图底部重新连接窗口。",
+      text: "现在可以关闭工作台并继续。需要时可从顶部快捷按钮或工作台重新连接窗口。",
       available: () => opened("recognitionDialog"),
       done: closes("recognitionDialog"),
     },
     {
-      title: "同步当前画面", target: "#captureLiveFrameButton",
-      text: "让游戏停在地图上，再点「立即同步」或按 Ctrl+Shift+F8。识别会读取当前一帧，更新节点。",
+      title: "同步当前画面", target: "#quickPasteSyncButton",
+      text: "让游戏停在地图上，在工作台开关处于「快捷同步窗口」时点击顶部「立即同步」或按 Ctrl+Shift+F8 更新节点。",
       available: () => read().monitoring,
       done: (before) => read().recognitionSnapshot !== before.recognitionSnapshot,
     },
     {
-      title: "打开角色菜单", target: roleMenu,
-      text: "点击工具栏的「角色」，打开角色动画相关选项。",
-      done: () => find(roleMenu).parentElement.open,
+      title: "打开角色选择", target: roleButton,
+      text: "点击工具栏的「角色」，打开图文角色与皮肤选择面板。",
+      done: () => opened("operatorPickerDialog"),
     },
     {
-      title: "打开动画导入", target: "#importOperatorAssetsMenu",
-      text: "点击「导入角色动画…」。准备透明 WebM 文件，按「角色-皮肤-动作」命名。",
+      title: "打开导入新角色", target: "#importOperatorAssetsButton",
+      text: "点击左下角「+ 导入新角色…」。准备透明 WebM 文件，按「角色-皮肤-动作」命名。",
+      available: () => opened("operatorPickerDialog"),
       done: () => opened("assetToolsDialog"),
     },
     {
       title: "选择动画文件", target: "#chooseAssetFilesButton",
-      text: "保持「导入并更新素材清单」和「角色」，点击「批量选择素材文件」。选完后核对识别出的角色、皮肤与动作。",
+      text: "点击「批量选择素材文件」。选完后核对识别出的角色、皮肤与动作。",
       available: () => opened("assetToolsDialog"),
       done: () => Boolean(find("#assetBatchClassification > div")),
     },
     {
       title: "处理并保存动画", target: "#processAssetButton",
-      text: "点击「开始处理」。系统会生成白边并保存。处理完成后，可以在角色菜单里选择玩家贴图。",
+      text: "点击「开始处理」。系统会生成白边并保存。处理完成后，可以在角色面板里选择角色。",
       available: () => opened("assetToolsDialog") && Boolean(find("#assetBatchClassification > div")),
       done: (before) => find("#assetProcessStatus").textContent !== before.assetStatus
         && /导入完成/.test(find("#assetProcessStatus").textContent),
     },
     {
       title: "关闭素材管理", target: closeButton("assetToolsDialog"),
-      text: "关闭素材管理，回到地图选择玩家贴图。",
+      text: "关闭素材管理，回到地图选择角色。",
       available: () => opened("assetToolsDialog"),
       done: closes("assetToolsDialog"),
     },
     {
-      title: "选择玩家贴图", target: () => find(roleMenu).parentElement.open
-        ? find('[data-open-dialog="operatorPickerDialog"]') : find(roleMenu),
-      text: () => find(roleMenu).parentElement.open ? "点击「选择玩家贴图…」。" : "打开「角色」菜单，找到「选择玩家贴图…」。",
+      title: "选择角色", target: roleButton,
+      text: "点击工具栏的「角色」，打开角色选择面板。",
       done: () => opened("operatorPickerDialog"),
     },
     {

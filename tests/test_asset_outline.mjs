@@ -1860,9 +1860,10 @@ test("the default hound animations are preprocessed and operator loops restart",
   assert.match(app, /video\.loop = true;[\s\S]*video\.currentTime = 0;[\s\S]*video\.play\?\.\(\)/, "sit and sleep clips must restart if an embedded WebM reaches ended");
 });
 
-test("the default operator library contains the new skins and all six outlined actions", () => {
+test("the default operator library contains the slimmed 4 built-in operators and all outlined actions", () => {
   const manifest = JSON.parse(readFileSync(new URL("../config/assets.json", import.meta.url), "utf8"));
-  const skins = ["丰川祥子_旋律的主人", "凛冬_整装待发", "凛御银灰_雪覆伦城", "华法琳_悠然假日_hd31", "史尔特尔_超然序曲", "棘刺_锋潮", "维什戴尔_绝对主角", "缪尔赛思_漫步于黄金之梦", "羽毛笔_夏卉_fa210", "贾维_一人车队", "阿米娅_寰宇独奏"];
+  assert.equal(Object.keys(manifest.operators).length, 4);
+  const skins = ["丰川祥子_旋律的主人", "华法琳_悠然假日_hd31"];
   for (const id of skins) {
     const operator = manifest.operators[id];
     assert.ok(operator, `${id} is available`);
@@ -1875,6 +1876,13 @@ test("the default operator library contains the new skins and all six outlined a
       assert.ok(existsSync(new URL(`../assets/${animation.path}`, import.meta.url)));
       if (["relax", "sit", "sleep"].includes(slot)) assert.equal(animation.loop, true);
     }
+  }
+  const clemenca = manifest.operators["克莱门莎_默认"];
+  assert.ok(clemenca, "克莱门莎_默认 is available");
+  assert.deepEqual(Object.keys(clemenca.animations).sort(), ["interact", "move", "relax", "sit", "sleep"]);
+  for (const [slot, animation] of Object.entries(clemenca.animations)) {
+    assert.equal(animation.outlineProcessed, true, `克莱门莎_默认/${slot} should be outlined`);
+    assert.ok(existsSync(new URL(`../assets/${animation.path}`, import.meta.url)));
   }
   const wolfpack = manifest.operators["wolfpack-siracusa"];
   assert.deepEqual(Object.keys(wolfpack.animations).sort(), ["attack", "idle_1", "stun"]);

@@ -154,6 +154,11 @@ const ARTIFACT_RANGE_LABELS = Object.freeze({
 state.hunterCopy = null;
 state.operatorLocalUrls = new Map();
 const mapGridLayoutCache = new WeakMap();
+const QUICK_SYNC_MODE_KEY = "lcb-assistant.quick-sync-mode.v1";
+let savedQuickSyncMode = "clipboard";
+try {
+  if (localStorage.getItem(QUICK_SYNC_MODE_KEY) === "window") savedQuickSyncMode = "window";
+} catch { /* Keep clipboard mode when storage is unavailable. */ }
 Object.assign(state.recognition, {
   windowNodeEditRevision: 0,
   sourceImageKind: null,
@@ -163,13 +168,17 @@ Object.assign(state.recognition, {
   monitorConnecting: false,
   monitorCropPreview: false,
   monitorGlobalShortcut: false,
-  previewSurfaceActive: false
+  previewSurfaceActive: false,
+  quickSyncMode: savedQuickSyncMode
 });
 state.gacha = { config: null, pendingResult: null, preselectedHunter: null, busy: false, timers: [], sequence: 0, animations: new Set(), visibilityTimer: null, revealedFloors: new Set() };
-let uiStylePreference = "original";
+const VALID_UI_STYLES = ["rhine", "rhine-archival", "original", "dark", "blue"];
+let uiStylePreference = "rhine";
+let lastRenderedHunterKey = null;
+let hunterRevealTimer = null;
 try {
   const savedUiStyle = localStorage.getItem("lcb.ui-style");
-  if (["original", "dark", "blue"].includes(savedUiStyle)) uiStylePreference = savedUiStyle;
+  if (VALID_UI_STYLES.includes(savedUiStyle)) uiStylePreference = savedUiStyle;
 } catch { /* Keep the default style when storage is unavailable. */ }
 const FOLLOW_BOUNCE_KEY = "lcb.follow-bounce";
 const followBounce = { actors: false, nodes: false, mapUi: false };
@@ -327,9 +336,8 @@ function setGameMode(mode) {
     state.twistMode = false;
     state.twistStart = null;
     $("#twistModeButton").classList.remove("active");
-    $("#eventLog").replaceChildren();
     updateMapSelectionPrompt();
-  } else if (mode === 1) renderEventLog();
+  }
   positionOpenAppMenu();
   updateRecognitionDebugUi();
   if (state.recognition.observation) renderRecognitionObservation();
@@ -2534,6 +2542,7 @@ function updateB4ChallengeControls() {
 }
 function resolveB4Challenge(success) {
   if (state.activeHunterId !== "b4" || !state.hunterMemory?.b4ChallengePending) return false;
+  recordUndo();
   state.hunterMemory.b4ChallengePending = false;
   if (success) {
     state.hunterMemory.b4ChallengeWon = true;
@@ -4447,8 +4456,8 @@ function hunterDisplayName(profile = activeHunter()) {
   return clean;
 }
 function addLog(message, tone = "") {
-  const time = new Date().toTimeString().slice(0, 5); state.log.unshift({ time, message, tone }); state.log = state.log.slice(0, 8);
-  if (state.gameMode === 1) renderEventLog();
+  const time = new Date().toTimeString().slice(0, 5); state.log.unshift({ time, message, tone }); state.log = state.log.slice(0, 16);
+  renderEventLog();
 }
 function renderEventLog() {
   const entries = state.log.map(({ time, message, tone }) => {
@@ -4461,7 +4470,7 @@ function renderEventLog() {
     row.append(timestamp, label);
     return row;
   });
-  $("#eventLog").replaceChildren(...entries);
+  $("#eventLog")?.replaceChildren(...entries);
 }
 function nodePoint(node, map = currentConstruction()) {
   if (map.mainMap) {
@@ -4681,6 +4690,7 @@ function beginBeastManualMove() {
 function automateBeastManualMove() {
   if (state.activeHunterId !== "beast" || state.hunterControlMode !== "manual" || !state.hunterMemory.beastNextArtifact) return;
   if (state.manualHunterTurn !== "hunter" || mapActionInProgress()) return;
+  recordUndo();
   state.hunterMoveMode = false;
   state.hunterMoveReachable = [];
   advanceHunter({ force: true, manualAuto: true });
@@ -5058,6 +5068,7 @@ function useFangStolenArtifact() {
 }
 function declineFangItemDemand() {
   if (state.activeHunterId !== "fang" || !state.hunterMemory?.fangItemDemandPending) return;
+  recordUndo();
   state.hunterMemory.fangItemDemandPending = false;
   completeManualHunterTurn();
   if (triggerPursuit("fang-item-refused")) addLog("玩家拒绝交付加工品，“老尖牙”发起追猎。", "danger");
@@ -5077,6 +5088,7 @@ function giveItemToC4() {
 }
 function declineC4ItemDemand() {
   if (state.activeHunterId !== "c4" || !state.hunterMemory?.itemDemandPending) return;
+  recordUndo();
   state.hunterMemory.itemDemandPending = false;
   if (triggerPursuit("c4-item-refused")) addLog("玩家拒绝交付加工品，三头犬发起追猎。", "danger");
   updateC4ItemDemandControls("已拒绝交付加工品");
@@ -5307,11 +5319,14 @@ function catchBySPursuit() {
   const pursuit = state.sPursuit;
   if (!pursuit || pursuit.status !== "countdown") return;
   if (state.moving || pointDistance(pursuit.position, currentSPursuitPlayerFoot()) > S_PURSUIT_CATCH_DISTANCE) { releaseSPursuitGrab(); return; }
+  const before = movementSnapshot();
   if (!triggerPursuit("contact-countdown")) { releaseSPursuitGrab(); return; }
+  recordUndo(before);
   pursuit.status = "caught";
   stopSPursuitCountdown();
   addLog("倒计时结束：玩家被侵入式调用追猎。", "danger");
   updateSPursuitStatus();
+  drawMap();
 }
 function stepSPursuitFrame(now) {
   state.sPursuitFrame = null;
@@ -5756,6 +5771,182 @@ function updateLightweightMap(map, hunterRoute, path) {
   startSPursuit();
   syncSPursuitAnimation();
 }
+let lastPursuitAlertActive = false;
+let pursuitBannerDismissed = false;
+
+function isPursuitActive() {
+  if (state.floor === 1) return false;
+  if (state.hunterMemory?.pursuitTriggered) return true;
+  return state.activeMapLayer === "ember" && Boolean(sideRuntime()?.pursuitTriggered);
+}
+function pursuitAlertSource() {
+  if (!isPursuitActive()) return "";
+  if (state.activeMapLayer === "ember" && sideRuntime()?.pursuitTriggered) return "余径猎犬";
+  return hunterDisplayName();
+}
+function pursuitTriggerReasonLabel(reason) {
+  if (state.activeMapLayer === "ember" && sideRuntime()?.pursuitTriggered) return "余径猎犬追及";
+  const labels = {
+    "firewall-crossing": "穿过熔戈者火墙",
+    "manual-contact": "接触追猎者",
+    "floor-lock": "所在节点被封印",
+    seal: "进入已封印节点",
+    "sealed-node": "进入已封印节点",
+    "b4-challenge-failed": "16-12 挑战失败",
+    "fang-item-refused": "拒绝交付加工品",
+    "c4-item-refused": "拒绝交付加工品",
+    "contact-countdown": "侵入式调用倒计时结束",
+    "thread-direction-violation": "未满足喉舌丝线方向",
+    "treehole-exit": "离开树洞落入追猎格",
+  };
+  return labels[reason] || "追猎者发起攻击";
+}
+function clearPursuitShockwaves() {
+  svg?.querySelectorAll(".pursuit-shockwave-ring").forEach((ring) => ring.remove());
+}
+function spawnPursuitShockwave() {
+  if (!svg) return;
+  clearPursuitShockwaves();
+  let point = null;
+  if (state.activeMapLayer === "ember") {
+    const side = currentSideConstruction();
+    const runtime = sideRuntime(side);
+    const node = nodeMap(side).get(runtime?.player);
+    if (node) point = sideNodePoint(node, side);
+  } else {
+    const map = currentConstruction();
+    const node = nodeMap(map).get(state.player);
+    if (node) point = nodePoint(node, map);
+  }
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+  const ns = "http://www.w3.org/2000/svg";
+  const group = document.createElementNS(ns, "g");
+  group.setAttribute("class", "pursuit-shockwave-ring");
+  group.setAttribute("aria-hidden", "true");
+  group.setAttribute("transform", `translate(${point.x.toFixed(2)} ${point.y.toFixed(2)})`);
+  const inner = document.createElementNS(ns, "circle");
+  inner.setAttribute("class", "pursuit-shockwave-circle");
+  inner.setAttribute("r", "74");
+  const outer = document.createElementNS(ns, "circle");
+  outer.setAttribute("class", "pursuit-shockwave-circle pursuit-shockwave-circle-outer");
+  outer.setAttribute("r", "98");
+  const third = document.createElementNS(ns, "circle");
+  third.setAttribute("class", "pursuit-shockwave-circle pursuit-shockwave-circle-third");
+  third.setAttribute("r", "124");
+  const reticle = document.createElementNS(ns, "g");
+  reticle.setAttribute("class", "pursuit-lock-reticle");
+  const reticlePath = document.createElementNS(ns, "path");
+  reticlePath.setAttribute(
+    "d",
+    "M-28 -14 V-28 H-14 M14 -28 H28 V-14 M28 14 V28 H14 M-14 28 H-28 V14 M-36 0 H-24 M24 0 H36 M0 -36 V-24 M0 24 V36",
+  );
+  reticle.appendChild(reticlePath);
+  group.append(inner, outer, third, reticle);
+  svg.appendChild(group);
+}
+function dismissPursuitAlertEffects() {
+  pursuitBannerDismissed = true;
+  const mapStage = $("#mapStage");
+  const banner = $("#pursuitAlertBanner");
+  const impactOverlay = $("#pursuitImpactOverlay");
+  if (mapStage) delete mapStage.dataset.pursuitFlash;
+  if (banner) banner.hidden = true;
+  if (impactOverlay) impactOverlay.hidden = true;
+  clearPursuitShockwaves();
+}
+function syncPursuitAlertUi({ allowFlash = true } = {}) {
+  const mapStage = $("#mapStage");
+  const vignette = $("#pursuitVignette");
+  const banner = $("#pursuitAlertBanner");
+  const titleEl = $("#pursuitAlertTitle");
+  const detailEl = $("#pursuitAlertDetail");
+  const impactOverlay = $("#pursuitImpactOverlay");
+  const impactMeta = $("#pursuitImpactMeta");
+  const active = isPursuitActive();
+
+  if (!active) {
+    lastPursuitAlertActive = false;
+    pursuitBannerDismissed = false;
+    delete document.body.dataset.pursuitAlert;
+    if (mapStage) {
+      delete mapStage.dataset.pursuitAlert;
+      delete mapStage.dataset.pursuitFlash;
+    }
+    if (vignette) vignette.hidden = true;
+    if (banner) banner.hidden = true;
+    if (impactOverlay) impactOverlay.hidden = true;
+    clearPursuitShockwaves();
+    return;
+  }
+
+  document.body.dataset.pursuitAlert = "true";
+  if (mapStage) mapStage.dataset.pursuitAlert = "true";
+  if (vignette) vignette.hidden = false;
+
+  const source = pursuitAlertSource();
+  const reasonLabel = pursuitTriggerReasonLabel(state.hunterMemory?.pursuitTrigger);
+  if (titleEl) titleEl.textContent = `追猎已触发 · ${source}`;
+  if (detailEl) detailEl.textContent = `${reasonLabel} · 本层结束`;
+  if (impactMeta) impactMeta.textContent = `${source} · ${reasonLabel} · 本层结束`;
+
+  const risingEdge = !lastPursuitAlertActive && allowFlash;
+  if (risingEdge) {
+    pursuitBannerDismissed = false;
+    if (mapStage) delete mapStage.dataset.pursuitFlash;
+    if (impactOverlay) impactOverlay.hidden = true;
+    if (mapStage) void mapStage.offsetWidth;
+    if (mapStage) mapStage.dataset.pursuitFlash = "true";
+    if (impactOverlay) impactOverlay.hidden = false;
+    spawnPursuitShockwave();
+  } else if (pursuitBannerDismissed) {
+    if (mapStage) delete mapStage.dataset.pursuitFlash;
+    if (impactOverlay) impactOverlay.hidden = true;
+    clearPursuitShockwaves();
+  } else if (mapStage?.dataset.pursuitFlash === "true" && !svg?.querySelector(".pursuit-shockwave-ring")) {
+    spawnPursuitShockwave();
+  }
+  if (banner) banner.hidden = pursuitBannerDismissed;
+  lastPursuitAlertActive = true;
+}
+function updateTerminalStatusPill() {
+  const pill = $("#rlSystemStatus");
+  const label = $("#rlSystemStatusText");
+  if (!pill || !label) return;
+  let stateCode = "nominal";
+  let text = "SYS: NOMINAL";
+  if (isPursuitActive()) {
+    stateCode = "fault";
+    text = "SYS: FAULT · PURSUIT";
+  } else if (state.recognition?.busy || state.recognition?.monitorConnecting) {
+    stateCode = "caution";
+    text = "SYS: CAUTION";
+  } else if (state.hunterPreparation) {
+    stateCode = "standby";
+    text = "SYS: STANDBY";
+  }
+  if (pill.dataset.state !== stateCode) pill.dataset.state = stateCode;
+  if (label.textContent !== text) label.textContent = text;
+}
+function isRhineUiStyle(style) {
+  return style === "rhine" || style === "rhine-archival";
+}
+function triggerHunterRedactionReveal() {
+  const targets = [$("#mapHunterName"), $("#mapHunterDescription")].filter(Boolean);
+  if (!targets.length) return;
+  if (hunterRevealTimer) {
+    clearTimeout(hunterRevealTimer);
+    hunterRevealTimer = null;
+  }
+  for (const el of targets) {
+    el.classList.remove("is-revealing");
+    void el.offsetWidth;
+    el.classList.add("is-revealing");
+  }
+  hunterRevealTimer = setTimeout(() => {
+    hunterRevealTimer = null;
+    for (const el of targets) el.classList.remove("is-revealing");
+  }, 320);
+}
 function applyUiStyle() {
   const intrusion = intrusiveCallRevealed();
   const style = intrusion ? "light" : uiStylePreference;
@@ -5766,6 +5957,15 @@ function applyUiStyle() {
   select.disabled = intrusion;
   $("#intrusiveUiStyle").hidden = !intrusion;
   if (select.value !== style) select.value = style;
+  const modeSwitch = $("#rlThemeModeSwitch");
+  const modeLabel = $("#rlThemeModeLabel");
+  if (modeSwitch) {
+    const archival = style === "rhine-archival";
+    modeSwitch.disabled = intrusion;
+    modeSwitch.setAttribute("aria-pressed", String(archival));
+    if (modeLabel) modeLabel.textContent = archival ? "ARC // 日间" : "OBS // 夜间";
+  }
+  updateTerminalStatusPill();
 }
 function drawMap() {
   // Focus/visibility callbacks can run while the asynchronous boot fetch is
@@ -6331,12 +6531,13 @@ function beginManualHunterMoveSelection(unitId = "") {
   drawMap();
   return true;
 }
-function automateManualHunterMove() {
+function automateManualHunterMove({ skipUndo = false } = {}) {
   if ((state.hunterControlMode !== "manual" && !mimicMovePending()) || state.manualHunterTurn !== "hunter") {
     setDebugStatus("当前不是追猎者行动回合。 ");
     return false;
   }
   if (state.moving || state.hunterAnimating || state.pendingHunterAdvances > 0) return false;
+  if (!skipUndo) recordUndo();
   state.hunterMoveMode = false;
   state.hunterMoveReachable = [];
   advanceHunter({ force: false, manualAuto: true });
@@ -7332,13 +7533,21 @@ function updateReadout() {
   round.textContent = noHunter ? "—" : intrusiveRound ? "♢" : String(state.hunterSteps);
   $("#hunterName").textContent = name;
   $("#hunterRule").textContent = description;
-  $("#hunterSelect").value = profile.id;
+  const hunterSelect = $("#hunterSelect");
+  if (hunterSelect) hunterSelect.value = profile.id;
   $("#mapHunterName").textContent = name;
   $("#mapHunterAvatars").innerHTML = noHunter ? "" : hunterAvatarMarkup(profile);
   $("#mapHunterDescription").textContent = description;
+  const hunterKey = `${state.floor}:${noHunter ? "safe" : profile.id}:${name}`;
+  if (lastRenderedHunterKey !== null && lastRenderedHunterKey !== hunterKey && !intrusiveCallRevealed() && isRhineUiStyle(uiStylePreference)) {
+    triggerHunterRedactionReveal();
+  }
+  lastRenderedHunterKey = hunterKey;
 
   updateHunterPreparationUi();
   updateBeastArtifactControls();
+  updateTerminalStatusPill();
+  syncPursuitAlertUi();
   if (state.activeHunterId === "b6" && !state.hunterMemory.enraged) {
     const remaining = Math.max(0, Number(state.hunterMemory.summonUntil || 0) - state.hunterSteps);
     svg.querySelectorAll(".b6-tear-label").forEach((label) => {
@@ -7448,8 +7657,7 @@ function updateTurnIndicator() {
     !mimicActions.hidden && !busy && !state.hunterMoveMode);
   let message;
   if (fullManual && !state.hunterPreparation) message = safeFloor ? "完全手动 · 拖动角色到节点" : "完全手动 · 拖动角色或追猎者到节点";
-  else if (!safeFloor && (state.hunterMemory.pursuitTriggered
-    || (state.activeMapLayer === "ember" && sideRuntime()?.pursuitTriggered))) message = "已被追猎";
+  else if (isPursuitActive()) message = "追猎已触发 · 本层结束";
   else if (beastDrawInProgress()) message = "熔火蜗正在抽取本回合行动";
   else if (state.moving) message = "玩家移动中…";
   else if (state.hunterAnimating || state.pendingHunterAdvances > 0) message = "追猎者行动中…";
@@ -7464,7 +7672,7 @@ function updateTurnIndicator() {
         : "轮到玩家行动";
   }
   if (indicator.textContent !== message) indicator.textContent = message;
-  indicator.dataset.turn = hunterTurn ? "hunter" : "player";
+  indicator.dataset.turn = isPursuitActive() ? "pursuit" : (hunterTurn ? "hunter" : "player");
 
   const advanceButton = $("#advanceButton");
   if (advanceButton) {
@@ -8181,6 +8389,7 @@ function advanceA2Hunter({ map, nodes, hunter, context, movementContext = contex
 }
 function undoLastMove() {
   if (mapActionInProgress()) { addLog("本回合动画仍在结算，完成后才能撤销。", "danger"); return; }
+  closeNodeContextMenu();
   const snapshot = state.undoStack.pop();
   if (!snapshot) { updateUndoControl(); return; }
   const clearMimicChoice = state.pendingArtifactChoice?.kind === "mimic";
@@ -8188,31 +8397,38 @@ function undoLastMove() {
   state.redoStack.push(movementSnapshot());
   if (clearMimicChoice) cancelArtifactChoice();
   restoreCounterSnapshot(snapshot);
-  state.player = snapshot.player; state.hunter = snapshot.hunter; state.hunterUnits = snapshot.hunterUnits || []; state.hunterMemory = snapshot.hunterMemory || {}; state.hunterFacing = snapshot.hunterFacing ?? 1; state.hunterUnitFacings = snapshot.hunterUnitFacings || {}; state.hunterUnitAnimations = snapshot.hunterUnitAnimations || {}; state.hunterSteps = snapshot.hunterSteps; state.c2PlayerSteps = snapshot.c2PlayerSteps || 0; state.pendingHunterAdvances = snapshot.pendingHunterAdvances || 0; state.hunterPhase = snapshot.hunterPhase || 1; state.hunterMode = snapshot.hunterMode || "01"; state.manualHunterTurn = snapshot.manualHunterTurn || "player"; state.mimicArtifact = snapshot.mimicArtifact || ""; state.selectedHunterArtifact = snapshot.selectedHunterArtifact || ""; state.playerItemUse = snapshot.playerItemUse || null; state.playerMoved = Boolean(snapshot.playerMoved); state.lastPlayerPath = snapshot.lastPlayerPath || []; state.hunterMoveMode = false; state.hunterMoveUnitId = "primary"; state.ap = snapshot.ap; state.mapEffects = snapshot.mapEffects; state.playerItems = snapshot.playerItems || []; state.artifactUsesRemaining = snapshot.artifactUsesRemaining || {};
+  state.player = snapshot.player; state.hunter = snapshot.hunter; state.hunterUnits = structuredClone(snapshot.hunterUnits || []); state.hunterMemory = structuredClone(snapshot.hunterMemory || {}); state.hunterFacing = snapshot.hunterFacing ?? 1; state.hunterUnitFacings = { ...(snapshot.hunterUnitFacings || {}) }; state.hunterUnitAnimations = { ...(snapshot.hunterUnitAnimations || {}) }; state.hunterSteps = snapshot.hunterSteps; state.c2PlayerSteps = snapshot.c2PlayerSteps || 0; state.pendingHunterAdvances = snapshot.pendingHunterAdvances || 0; state.hunterPhase = snapshot.hunterPhase || 1; state.hunterMode = snapshot.hunterMode || "01"; state.manualHunterTurn = snapshot.manualHunterTurn || "player"; state.mimicArtifact = snapshot.mimicArtifact || ""; state.selectedHunterArtifact = snapshot.selectedHunterArtifact || ""; state.playerItemUse = snapshot.playerItemUse || null; state.playerMoved = Boolean(snapshot.playerMoved); state.lastPlayerPath = [...(snapshot.lastPlayerPath || [])]; state.hunterMoveMode = false; state.hunterMoveUnitId = "primary"; state.ap = snapshot.ap; state.mapEffects = structuredClone(snapshot.mapEffects || []); state.playerItems = [...(snapshot.playerItems || [])]; state.artifactUsesRemaining = { ...(snapshot.artifactUsesRemaining || {}) };
   stopHunterPreviewBlink(); state.hoverPreviewCache = null; state.hoverPreviewNode = null; state.hoverPreviewPath = []; state.hoverPreviewUnits = []; state.hunterUnitRenderPoints = {};
   cancelOperatorSpecialAction(); setOperatorAnimation("relax");
+  updateB4ChallengeControls(); updateC4ItemDemandControls(); updateFangItemDemandControls();
+  syncPursuitAlertUi({ allowFlash: false });
    addLog("已撤销上一步玩家移动或追猎者行动。", "good"); drawMap();
 }
 function redoLastMove() {
   if (mapActionInProgress()) { addLog("本回合动画仍在结算，完成后才能重做。", "danger"); return; }
+  closeNodeContextMenu();
   const snapshot = state.redoStack.pop(); if (!snapshot) { updateUndoControl(); return; }
   const clearMimicChoice = state.pendingArtifactChoice?.kind === "mimic";
   state.undoStack.push(movementSnapshot());
   if (clearMimicChoice) cancelArtifactChoice();
   restoreCounterSnapshot(snapshot);
-  state.player = snapshot.player; state.hunter = snapshot.hunter; state.hunterUnits = snapshot.hunterUnits || []; state.hunterMemory = snapshot.hunterMemory || {}; state.hunterFacing = snapshot.hunterFacing ?? 1; state.hunterUnitFacings = snapshot.hunterUnitFacings || {}; state.hunterUnitAnimations = snapshot.hunterUnitAnimations || {}; state.hunterSteps = snapshot.hunterSteps; state.c2PlayerSteps = snapshot.c2PlayerSteps || 0; state.pendingHunterAdvances = snapshot.pendingHunterAdvances || 0; state.hunterPhase = snapshot.hunterPhase || 1; state.hunterMode = snapshot.hunterMode || "01"; state.manualHunterTurn = snapshot.manualHunterTurn || "player"; state.mimicArtifact = snapshot.mimicArtifact || ""; state.selectedHunterArtifact = snapshot.selectedHunterArtifact || ""; state.playerItemUse = snapshot.playerItemUse || null; state.playerMoved = Boolean(snapshot.playerMoved); state.lastPlayerPath = snapshot.lastPlayerPath || []; state.hunterMoveMode = false; state.hunterMoveUnitId = "primary"; state.ap = snapshot.ap; state.mapEffects = snapshot.mapEffects; state.playerItems = snapshot.playerItems || []; state.artifactUsesRemaining = snapshot.artifactUsesRemaining || {};
+  state.player = snapshot.player; state.hunter = snapshot.hunter; state.hunterUnits = structuredClone(snapshot.hunterUnits || []); state.hunterMemory = structuredClone(snapshot.hunterMemory || {}); state.hunterFacing = snapshot.hunterFacing ?? 1; state.hunterUnitFacings = { ...(snapshot.hunterUnitFacings || {}) }; state.hunterUnitAnimations = { ...(snapshot.hunterUnitAnimations || {}) }; state.hunterSteps = snapshot.hunterSteps; state.c2PlayerSteps = snapshot.c2PlayerSteps || 0; state.pendingHunterAdvances = snapshot.pendingHunterAdvances || 0; state.hunterPhase = snapshot.hunterPhase || 1; state.hunterMode = snapshot.hunterMode || "01"; state.manualHunterTurn = snapshot.manualHunterTurn || "player"; state.mimicArtifact = snapshot.mimicArtifact || ""; state.selectedHunterArtifact = snapshot.selectedHunterArtifact || ""; state.playerItemUse = snapshot.playerItemUse || null; state.playerMoved = Boolean(snapshot.playerMoved); state.lastPlayerPath = [...(snapshot.lastPlayerPath || [])]; state.hunterMoveMode = false; state.hunterMoveUnitId = "primary"; state.ap = snapshot.ap; state.mapEffects = structuredClone(snapshot.mapEffects || []); state.playerItems = [...(snapshot.playerItems || [])]; state.artifactUsesRemaining = { ...(snapshot.artifactUsesRemaining || {}) };
   stopHunterPreviewBlink(); state.hoverPreviewCache = null; state.hoverPreviewNode = null; state.hoverPreviewPath = []; state.hoverPreviewUnits = []; state.hunterUnitRenderPoints = {};
+  updateB4ChallengeControls(); updateC4ItemDemandControls(); updateFangItemDemandControls();
+  syncPursuitAlertUi({ allowFlash: false });
    cancelOperatorSpecialAction(); setOperatorAnimation("relax"); addLog("已重做上一步移动或追猎者行动。", "good"); drawMap();
 }
 function populateHunterPicker() {
   const select = $("#hunterSelect");
-  select.replaceChildren(...hunterRosterGroups().map(({ title, hunters }) => {
-    const group = document.createElement("optgroup");
-    group.label = title;
-    group.append(...hunters.map((profile) => new Option(hunterDisplayName(profile), profile.id)));
-    return group;
-  }));
-  select.value = state.activeHunterId;
+  if (select) {
+    select.replaceChildren(...hunterRosterGroups().map(({ title, hunters }) => {
+      const group = document.createElement("optgroup");
+      group.label = title;
+      group.append(...hunters.map((profile) => new Option(hunterDisplayName(profile), profile.id)));
+      return group;
+    }));
+    select.value = state.activeHunterId;
+  }
   if ($("#hunterPickerDialog").open) renderHunterRoster();
   updateHunterSpeedControl();
 }
@@ -8952,15 +9168,258 @@ function operatorSkinOptionsMarkup(entries) {
   }).join("");
   return `${options}<option value="__import__">导入动画…</option>`;
 }
-function populateOperatorPicker() {
+const operatorAvatarCache = new Map();
+const operatorAvatarQueue = [];
+let operatorAvatarActive = 0;
+function enqueueAvatarDecode(task) {
+  return new Promise((resolve) => {
+    operatorAvatarQueue.push({ task, resolve });
+    const pump = () => {
+      while (operatorAvatarActive < 3 && operatorAvatarQueue.length) {
+        const next = operatorAvatarQueue.shift();
+        operatorAvatarActive += 1;
+        Promise.resolve().then(next.task).then(next.resolve, () => next.resolve("")).finally(() => {
+          operatorAvatarActive -= 1;
+          pump();
+        });
+      }
+    };
+    pump();
+  });
+}
+function operatorPreviewUrl(definition) {
+  const asset = operatorClip(definition, "relax");
+  if (!asset?.path) return "";
+  if (asset.localStorageKey && state.operatorLocalUrls.has(asset.localStorageKey)) {
+    return state.operatorLocalUrls.get(asset.localStorageKey);
+  }
+  const basePath = String(state.assets?.basePath || "assets").replace(/^\/+|\/+$/g, "");
+  const revision = String(state.assets?.assetRevision || "").trim();
+  const relativePath = String(asset.path).replaceAll("\\", "/").replace(/^\/+/, "");
+  return `${basePath}/${relativePath}${revision ? `?v=${encodeURIComponent(revision)}` : ""}`;
+}
+function requestOperatorAvatarThumb(url) {
+  if (!url) return Promise.resolve("");
+  if (operatorAvatarCache.has(url)) return operatorAvatarCache.get(url);
+  const promise = enqueueAvatarDecode(() => new Promise((resolve) => {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    let settled = false;
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.onerror = null;
+      try { video.pause(); video.removeAttribute("src"); video.load(); } catch {}
+    };
+    const finish = (dataUrl = "") => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(dataUrl);
+    };
+    const captureFrame = (allowSeek) => {
+      const vw = video.videoWidth || 0;
+      const vh = video.videoHeight || 0;
+      if (!vw || !vh) { finish(""); return; }
+      const sampleSize = 256;
+      const scale = Math.min(1, sampleSize / Math.max(vw, vh));
+      const sw = Math.max(1, Math.round(vw * scale));
+      const sh = Math.max(1, Math.round(vh * scale));
+      const sampleCanvas = document.createElement("canvas");
+      sampleCanvas.width = sw; sampleCanvas.height = sh;
+      const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+      sampleCtx.drawImage(video, 0, 0, sw, sh);
+      const pixels = sampleCtx.getImageData(0, 0, sw, sh).data;
+      let minX = sw, minY = sh, maxX = -1, maxY = -1, opaqueCount = 0;
+      for (let y = 0; y < sh; y += 1) {
+        const rowOffset = y * sw * 4;
+        for (let x = 0; x < sw; x += 1) {
+          if (pixels[rowOffset + x * 4 + 3] > 18) {
+            opaqueCount += 1;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (opaqueCount < 12) {
+        if (allowSeek && Number.isFinite(video.duration) && video.duration > 0.05) {
+          video.onseeked = () => captureFrame(false);
+          try { video.currentTime = Math.min(0.18, video.duration * 0.25); return; } catch {}
+        }
+        finish("");
+        return;
+      }
+      const boxW = maxX - minX + 1;
+      const boxH = maxY - minY + 1;
+      const boxSide = Math.max(boxW, boxH) * 1.16;
+      const cx = (minX + maxX + 1) / 2;
+      const cy = (minY + maxY + 1) / 2;
+      const srcSide = boxSide / scale;
+      const srcCx = cx / scale;
+      const srcCy = cy / scale;
+      const outSize = 160;
+      const outCanvas = document.createElement("canvas");
+      outCanvas.width = outSize; outCanvas.height = outSize;
+      const outCtx = outCanvas.getContext("2d");
+      const drawScale = outSize / srcSide;
+      const dx = outSize / 2 - srcCx * drawScale;
+      const dy = outSize / 2 - srcCy * drawScale;
+      outCtx.drawImage(video, dx, dy, vw * drawScale, vh * drawScale);
+      try { finish(outCanvas.toDataURL("image/png")); }
+      catch { finish(""); }
+    };
+    const timer = window.setTimeout(() => finish(""), 3000);
+    video.onloadeddata = () => captureFrame(true);
+    video.onerror = () => finish("");
+    video.src = url;
+  }));
+  operatorAvatarCache.set(url, promise);
+  return promise;
+}
+function operatorGroups() {
   const operators = Object.entries(state.assets?.operators || {});
-  if (!operators.some(([id]) => id === state.operatorId)) state.operatorId = operators[0]?.[0] || "";
   const groups = new Map();
   for (const [id, definition] of operators) {
     const identity = operatorIdentity(id, definition);
     if (!groups.has(identity.character)) groups.set(identity.character, []);
     groups.get(identity.character).push({ id, definition, skin: identity.skin });
   }
+  return groups;
+}
+let selectedPickerCharacter = "";
+let selectedPickerOperatorId = "";
+function renderOperatorSkinList(groups = operatorGroups()) {
+  const entries = groups.get(selectedPickerCharacter) || [];
+  if (!entries.some(({ id }) => id === selectedPickerOperatorId)) {
+    selectedPickerOperatorId = entries.find(({ id }) => id === state.operatorId)?.id
+      || entries.find(({ id }) => id === state.defaultOperatorId)?.id
+      || entries[0]?.id || "";
+  }
+  const skinSelect = $("#operatorSelectMenu");
+  if (skinSelect) {
+    skinSelect.innerHTML = operatorSkinOptionsMarkup(entries.map(({ id, definition }) => [id, definition]));
+    if (selectedPickerOperatorId) skinSelect.value = selectedPickerOperatorId;
+  }
+  const charSelect = $("#operatorCharacterSelectMenu");
+  if (charSelect && selectedPickerCharacter) charSelect.value = selectedPickerCharacter;
+  const nameLabel = $("#operatorSelectedName");
+  const countLabel = $("#operatorSkinCount");
+  if (nameLabel) nameLabel.textContent = selectedPickerCharacter || "未选择角色";
+  if (countLabel) countLabel.textContent = entries.length ? `共 ${entries.length} 套皮肤` : "";
+  const list = $("#operatorSkinList");
+  if (!list) return;
+  list.replaceChildren(...entries.map(({ id, skin }) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "operator-skin-chip";
+    chip.setAttribute("role", "radio");
+    chip.setAttribute("aria-checked", String(id === selectedPickerOperatorId));
+    chip.dataset.skinId = id;
+    chip.textContent = id === state.defaultOperatorId ? `${skin} · 默认` : skin;
+    return chip;
+  }));
+}
+function renderOperatorCharacterGrid() {
+  const grid = $("#operatorCharacterGrid");
+  if (!grid) return;
+  const groups = operatorGroups();
+  const query = ($("#operatorRosterSearch")?.value || "").trim().toLowerCase();
+  const entries = [...groups.entries()].filter(([character, skins]) => {
+    if (!query) return true;
+    return character.toLowerCase().includes(query)
+      || skins.some(({ id, skin }) => id.toLowerCase().includes(query) || skin.toLowerCase().includes(query));
+  });
+  if (!groups.has(selectedPickerCharacter)) {
+    const current = Object.entries(state.assets?.operators || {}).find(([id]) => id === state.operatorId);
+    selectedPickerCharacter = current ? operatorIdentity(current[0], current[1]).character : groups.keys().next().value || "";
+  }
+  const countEl = $("#operatorRosterCount");
+  if (countEl) {
+    countEl.textContent = query ? `匹配 ${entries.length} / ${groups.size} 名角色` : `共 ${groups.size} 名角色`;
+  }
+  if (!entries.length) {
+    const empty = document.createElement("p");
+    empty.className = "operator-picker-empty";
+    empty.textContent = "没有匹配的角色，可尝试调整关键词或点击左下角导入新角色。";
+    grid.replaceChildren(empty);
+    renderOperatorSkinList(groups);
+    return;
+  }
+  const cards = entries.map(([character, skins]) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "operator-card";
+    card.setAttribute("role", "option");
+    card.dataset.operatorCharacter = character;
+    const isSelected = character === selectedPickerCharacter;
+    card.setAttribute("aria-selected", String(isSelected));
+
+    const avatar = document.createElement("div");
+    avatar.className = "operator-card-avatar";
+    const fallback = document.createElement("span");
+    fallback.className = "operator-card-fallback";
+    fallback.textContent = character.slice(0, 1) || "?";
+    avatar.append(fallback);
+
+    const isActive = skins.some(({ id }) => id === state.operatorId);
+    const isDefault = skins.some(({ id }) => id === state.defaultOperatorId);
+    if (isActive || isDefault) {
+      const badge = document.createElement("span");
+      badge.className = "operator-card-badge";
+      badge.textContent = isActive ? "当前" : "默认";
+      avatar.append(badge);
+    }
+
+    const previewDef = skins.find(({ id }) => id === state.operatorId)?.definition
+      || skins.find(({ id }) => id === selectedPickerOperatorId)?.definition
+      || skins[0]?.definition;
+    const previewUrl = operatorPreviewUrl(previewDef);
+    if (previewUrl) {
+      requestOperatorAvatarThumb(previewUrl).then((dataUrl) => {
+        if (!dataUrl || !card.isConnected) return;
+        const img = document.createElement("img");
+        img.src = dataUrl;
+        img.alt = character;
+        fallback.replaceWith(img);
+      });
+    }
+
+    const name = document.createElement("span");
+    name.className = "operator-card-name";
+    name.textContent = character;
+    name.title = character;
+    card.append(avatar, name);
+    return card;
+  });
+  grid.replaceChildren(...cards);
+  renderOperatorSkinList(groups);
+}
+function openOperatorPicker() {
+  const operators = Object.entries(state.assets?.operators || {});
+  const current = operators.find(([id]) => id === state.operatorId) || operators[0];
+  if (current) {
+    selectedPickerCharacter = operatorIdentity(current[0], current[1]).character;
+    selectedPickerOperatorId = current[0];
+  }
+  const search = $("#operatorRosterSearch");
+  if (search) search.value = "";
+  populateOperatorPicker();
+  renderOperatorCharacterGrid();
+  const dialog = $("#operatorPickerDialog");
+  if (dialog && !dialog.open) dialog.showModal();
+  requestAnimationFrame(() => {
+    dialog?.querySelector('.operator-card[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  });
+}
+function populateOperatorPicker() {
+  const operators = Object.entries(state.assets?.operators || {});
+  if (!operators.some(([id]) => id === state.operatorId)) state.operatorId = operators[0]?.[0] || "";
+  const groups = operatorGroups();
   const characterMarkup = [...groups.keys()].map((name) => `<option value="${escapeOptionText(name)}">${escapeOptionText(name)}</option>`).join("");
   const current = operators.find(([id]) => id === state.operatorId);
   const currentIdentity = current ? operatorIdentity(current[0], current[1]) : null;
@@ -8972,6 +9431,7 @@ function populateOperatorPicker() {
     skin.innerHTML = operatorSkinOptionsMarkup((groups.get(character.value) || []).map(({ id, definition }) => [id, definition]));
     skin.value = groups.get(character.value)?.some(({ id }) => id === state.operatorId) ? state.operatorId : groups.get(character.value)?.[0]?.id || "";
   }
+  if ($("#operatorPickerDialog")?.open) renderOperatorCharacterGrid();
 }
 function populateConstructionPicker() {
   const floor = floorMeta();
@@ -9133,6 +9593,7 @@ function selectConstruction(id, announce = true, { forceAutoSpawn = false, saved
   if (floorHunter?.noHunter) addLog("进入第 I 层：本层没有追猎者。", "good");
   else if (floorHunter?.draw && rememberedFloor?.constructionId !== map.id) addLog(`进入第 ${map.floor} 层：随机追猎者 ${hunterDisplayName()}`, "good");
   state.sessionInitialized = true;
+  syncPursuitAlertUi({ allowFlash: false });
   drawMap();
   updateHunterPreparationUi();
 }
@@ -9183,9 +9644,11 @@ function setMapLayer(layer, { transition = true } = {}) {
     state.hunterMoveReachable = [];
   }
   if (previous === "treehole" && next === "main" && state.hunterStarted) {
+    const beforeExit = movementSnapshot();
     if (!resolveSealPursuit([state.player], currentConstruction())
-      && hunterUnitsSnapshot().some((unit) => unit.position === state.player && unit.hunterId !== "a4-pawn")) {
-      triggerPursuit("treehole-exit");
+      && hunterUnitsSnapshot().some((unit) => unit.position === state.player && unit.hunterId !== "a4-pawn")
+      && triggerPursuit("treehole-exit")) {
+      recordUndo(beforeExit);
     }
   }
   populateConstructionPicker();
@@ -10292,7 +10755,7 @@ async function refreshCvRuntimeStatus() {
 }
 const RECOGNITION_MODE_COPY = Object.freeze({
   manual: { label: "手动控制", hint: "在地图上点击节点移动玩家。要识别画面，请选择本地截图或窗口画面。" },
-  screenshot: { label: "本地截图", hint: "截图识别默认自动同步高置信度节点。也可取消勾选，核对构造后手动同步。" },
+  screenshot: { label: "本地截图", hint: "支持点击「剪贴板导入」、直接按 Ctrl+V 或选择本地截图；默认自动同步高置信度节点。" },
   auto: { label: "窗口画面", hint: "连接来源后，点「立即同步」或按 Ctrl+Shift+F8，每次截取一张当前画面。" }
 });
 function setRecognitionMode(mode) {
@@ -10305,14 +10768,14 @@ function setRecognitionMode(mode) {
   badge.textContent = modeCopy.label; badge.dataset.mode = next; $("#recognitionModeHint").textContent = modeCopy.hint;
   const imageMode = next === "screenshot"; const monitorMode = next === "auto";
   if (imageMode || monitorMode) recognitionApi().prepareRecognition?.().catch(() => {});
-  $("#screenshotPicker").hidden = !imageMode;
+  $("#clipboardScreenshotButton").hidden = $("#screenshotPicker").hidden = !imageMode;
   $("#applyRecognitionButton").hidden = monitorMode;
   document.querySelectorAll(".frame-control").forEach((element) => { element.hidden = !imageMode && !monitorMode; });
   $(".monitor-control").hidden = !monitorMode;
   $(".recognition-auto-apply").hidden = !imageMode;
   updateWindowCaptureControls();
   if (next === "manual") recognitionStatus("手动控制已启用，请在地图上确认移动。", "good");
-  else if (next === "screenshot") recognitionStatus("请选择一张游戏地图截图。", "good");
+  else if (next === "screenshot") recognitionStatus("可直接按 Ctrl+V 粘贴截图，或点击「剪贴板导入 / 选择截图」。", "good");
   else refreshWindowSources();
 }
 function loadRecognitionImageUncached(url) {
@@ -10378,6 +10841,10 @@ function updateRecognitionDebugUi() {
   }
   const enabled = recognitionDebugEnabled();
   $("#recognitionDialog")?.classList.toggle("diagnostics-enabled", enabled);
+  if (enabled) {
+    const details = $("#recognitionAnalysisDetails");
+    if (details) details.open = true;
+  }
   if (enabled && !["#showRecognitionDiagnostics", "#showRecognitionNodeBoxes", "#showRecognitionTextBoxes", "#showRecognitionPlayer"].some((selector) => $(selector)?.checked)) {
     ["#showRecognitionNodeBoxes", "#showRecognitionTextBoxes", "#showRecognitionPlayer"].forEach((selector) => { if ($(selector)) $(selector).checked = true; });
   }
@@ -11617,6 +12084,63 @@ async function importRecognitionFile(file) {
     updateWindowCaptureControls();
   }
 }
+async function readClipboardRecognitionImage() {
+  if (typeof window.LCBDesktop?.readClipboardImage === "function") {
+    const result = await window.LCBDesktop.readClipboardImage();
+    if (!result?.hasImage || !result.dataUrl) return null;
+    return { url: result.dataUrl, revoke: false };
+  }
+  if (typeof navigator.clipboard?.read !== "function") {
+    throw new Error("当前环境不支持直接读取剪贴板图片，请点击「选择截图」从文件导入。");
+  }
+  const items = await navigator.clipboard.read();
+  for (const item of items) {
+    const imageType = item.types.find((type) => type.startsWith("image/"));
+    if (!imageType) continue;
+    const blob = await item.getType(imageType);
+    if (blob && blob.size > 0) return { url: URL.createObjectURL(blob), revoke: true };
+  }
+  return null;
+}
+async function importRecognitionFromClipboard({ autoSync = false, keepQuietOnSuccess = false } = {}) {
+  const recognition = state.recognition;
+  if (recognition.busy || recognition.monitorConnecting) return;
+  if (recognition.mode !== "screenshot") setRecognitionMode("screenshot");
+  const dialog = $("#recognitionDialog");
+  if (!keepQuietOnSuccess && !dialog.open) dialog.showModal();
+  recognition.busy = true;
+  updateWindowCaptureControls();
+  $("#applyRecognitionButton").disabled = true;
+  recognitionStatus("正在从剪贴板读取截图…");
+  let clipboardImage = null;
+  let applied = false;
+  try {
+    clipboardImage = await readClipboardRecognitionImage();
+    if (!clipboardImage?.url) {
+      recognitionStatus("剪贴板中没有图片，请先截图复制到剪贴板，或点击「选择截图」从文件导入。", "warning");
+      return;
+    }
+    const image = await loadRecognitionImage(clipboardImage.url);
+    applied = Boolean(await processRecognitionImage(image, "已从剪贴板导入"));
+    if (autoSync && !applied && !mainRecognitionUnavailable(state.recognition.observation) && !$("#applyRecognitionButton").disabled) {
+      const commandResult = await executeMapCommand("recognition apply", { echo: false });
+      applied = Boolean(commandResult?.ok);
+    }
+  }
+  catch (error) { recognitionStatus(error.message || "无法读取剪贴板图片。", "danger"); }
+  finally {
+    if (clipboardImage?.revoke && clipboardImage.url) URL.revokeObjectURL(clipboardImage.url);
+    recognition.busy = false;
+    updateWindowCaptureControls();
+    if (keepQuietOnSuccess) {
+      if (applied) {
+        if (dialog?.open) dialog.close();
+      } else if (dialog && !dialog.open) {
+        dialog.showModal();
+      }
+    }
+  }
+}
 async function refreshWindowSources() {
   if (state.recognition.mode !== "auto") return;
   const api = recognitionApi();
@@ -11644,35 +12168,54 @@ async function refreshWindowSources() {
   catch (error) { recognitionStatus(`无法读取窗口：${error.message}`, "danger"); }
 }
 function windowCaptureStatus(message, tone = "") {
-  const status = $("#windowCaptureStatus");
-  if (status.textContent !== message) status.textContent = message;
-  status.dataset.tone = tone;
   recognitionStatus(message, tone);
+  const quickPaste = $("#quickPasteSyncButton");
+  if (quickPaste && state.recognition.quickSyncMode === "window" && message) {
+    quickPaste.title = message;
+  }
 }
 
 function updateWindowCaptureControls() {
   const recognition = state.recognition;
   const toggle = $("#toggleMonitorButton");
-  const capture = $("#captureLiveFrameButton");
   const active = recognition.monitoring || recognition.monitorConnecting;
   const source = $("#windowSourceSelect");
   source.disabled = recognition.mode !== "auto" || active;
   $("#recognitionMode").disabled = recognition.busy;
   $("#recognitionCropMode").disabled = $("#manualCropButton").disabled = recognition.busy || recognition.monitorCropPreview;
-  $("#quickScreenshotButton").disabled = $("#screenshotPicker").disabled = recognition.busy || recognition.monitorConnecting;
+  $("#clipboardScreenshotButton").disabled = $("#screenshotPicker").disabled = recognition.busy || recognition.monitorConnecting;
+  const quickSwitch = $("#quickSyncModeSwitch");
+  const isWindowQuick = recognition.quickSyncMode === "window";
+  if (quickSwitch) {
+    quickSwitch.checked = isWindowQuick;
+    const switchWrap = quickSwitch.closest(".quick-sync-switch");
+    if (switchWrap) switchWrap.dataset.activeMode = isWindowQuick ? "window" : "clipboard";
+  }
+  const topStop = $("#topStopLiveCaptureButton");
+  if (topStop) topStop.hidden = !active;
+  const quickPaste = $("#quickPasteSyncButton");
+  if (quickPaste) {
+    if (isWindowQuick) {
+      quickPaste.disabled = recognition.monitorConnecting || recognition.busy || recognition.monitorCropPreview || recognition.selectingCrop;
+      quickPaste.textContent = recognition.monitorConnecting ? "正在连接…"
+        : recognition.busy ? "正在识别…" : recognition.monitoring ? "立即同步" : "连接窗口";
+      quickPaste.title = recognition.monitoring
+        ? `立即同步 · Ctrl+Shift+F8${recognition.monitorGlobalShortcut ? "（全局）" : "（辅助工具内）"}`
+        : "点击连接要同步的游戏窗口";
+      if (recognition.monitoring) quickPaste.setAttribute("aria-keyshortcuts", "Control+Shift+F8");
+      else quickPaste.removeAttribute("aria-keyshortcuts");
+    } else {
+      quickPaste.disabled = recognition.busy || recognition.monitorConnecting;
+      quickPaste.textContent = recognition.busy ? "识别中…" : "快捷粘贴";
+      quickPaste.title = "直接读取剪贴板图片并识别同步到地图";
+      quickPaste.removeAttribute("aria-keyshortcuts");
+    }
+  }
   toggle.disabled = !active && (recognition.busy || !source.value);
   $("#previewMonitorSourceButton").disabled = recognition.monitorConnecting || recognition.busy || recognition.monitorCropPreview || !source.value;
   toggle.querySelector("span").textContent = active ? "断开窗口" : "连接来源";
   toggle.querySelector("b").textContent = active ? "■" : "›";
-  $("#stopLiveCaptureButton").hidden = !active;
-  capture.disabled = recognition.monitorConnecting || recognition.busy || recognition.monitorCropPreview || recognition.selectingCrop;
-  capture.querySelector("span").textContent = recognition.monitorConnecting ? "正在连接…"
-    : recognition.busy ? "正在识别…" : recognition.monitoring ? "立即同步" : "连接窗口";
-  capture.title = recognition.monitoring
-    ? `立即同步 · Ctrl+Shift+F8${recognition.monitorGlobalShortcut ? "（全局）" : "（辅助工具内）"}`
-    : "选择要同步的窗口";
-  if (recognition.monitoring) capture.setAttribute("aria-keyshortcuts", "Control+Shift+F8");
-  else capture.removeAttribute("aria-keyshortcuts");
+  updateTerminalStatusPill();
 }
 
 function stopMonitoring(message = "已断开窗口来源。") {
@@ -12145,17 +12688,17 @@ function moveHunterDirect(target, unitId = "primary", { consumeManualTurn = fals
   if (!from) return commandError(`不存在追猎者单位：${unitId}`);
   if (consumeManualTurn && hunterCounterStun(unitId)) {
     recordUndo();
-    automateManualHunterMove();
+    automateManualHunterMove({ skipUndo: true });
     return "此追猎者眩晕中，已按规则结算本回合。";
   }
   if (consumeManualTurn && state.activeHunterId === "b9" && state.countermeasures.instinctTarget) {
     recordUndo();
-    automateManualHunterMove();
+    automateManualHunterMove({ skipUndo: true });
     return "喉舌正在追逐本能的召唤。";
   }
   if (consumeManualTurn && b6LureTarget(map)) {
     recordUndo();
-    automateManualHunterMove();
+    automateManualHunterMove({ skipUndo: true });
     return "腐化之心正在追逐本能的召唤。";
   }
   if (consumeManualTurn && from === node.id) {
@@ -12459,11 +13002,10 @@ function openActorContextMenu(event, actor, unitId = "primary") {
   menu.append(title);
   const addAction = (text, action, disabled = false) => { const button = document.createElement("button"); button.type = "button"; button.className = "node-context-action"; button.textContent = text; button.disabled = disabled; button.addEventListener("click", () => { closeNodeContextMenu(); action(); }); menu.append(button); };
   if (actor === "player") {
-    addAction("切换玩家贴图…", () => { const dialog = $("#operatorPickerDialog"); const select = $("#operatorSelectMenu"); if (select) select.value = state.operatorId; dialog?.showModal(); });
-    addAction("将当前贴图设为默认", () => {
+    addAction("切换角色…", openOperatorPicker);
+    addAction("将当前角色设为默认", () => {
       if (saveDefaultOperator(state.operatorId)) populateOperatorPicker();
     });
-    addAction("播放互动动画", () => executeMapCommand("operator interact", { echo: false }));
   } else if (sideDog) {
     if (fullyManualControl()) addAction("拖动余径猎犬到余径节点", () => {}, true);
     else addAction("推进余径猎犬一次", advanceSideDog, state.hunterPreparation || mapActionInProgress());
@@ -12488,8 +13030,8 @@ function openMapContextMenu(event) {
     button.addEventListener("click", () => { closeNodeContextMenu(); action(); }); menu.append(button);
   };
   const busy = state.moving || state.hunterAnimating || state.pendingHunterAdvances > 0;
-  addAction("撤销上一步", undoLastMove, busy || !state.undoStack.length);
-  addAction("重做下一步", redoLastMove, busy || !state.redoStack.length);
+  addAction("撤销上一步 (Ctrl+Z)", undoLastMove, busy || !state.undoStack.length);
+  addAction("重做下一步 (Ctrl+Shift+Z)", redoLastMove, busy || !state.redoStack.length);
   if (state.gameMode === 1) addAction("清除当前构造的调试修改…", () => executeMapCommand("map restore", { echo: false }), busy, true);
   addAction("重置当前会话", () => executeMapCommand("reset", { echo: false }), busy, true);
   addAction("重置全部楼层…", () => executeMapCommand("reset all", { echo: false }), busy, true);
@@ -12567,6 +13109,7 @@ const COMMAND_DEFINITIONS = [
     if (action === "advance") {
       if (state.moving || state.hunterAnimating) return commandError("行动动画结算中，请稍后再推进追猎者。");
       if (state.hunterControlMode === "manual" && state.manualHunterTurn !== "hunter") return commandError("当前轮到玩家移动，追猎者尚未进入行动回合。");
+      recordUndo();
       advanceHunter({ force: true }); return "已提交追猎推进指令。";
     }
     if (action === "spawn") { const spawned = spawnFarthest(); return spawned ? "已将追猎者重新生成到规则指定位置。" : state.hunterPlacementMode ? "已开启手动落点，请在地图上点击生成节点。" : commandError("追猎动画仍在结算，暂时无法重新生成。"); }
@@ -12769,11 +13312,21 @@ function bindControls() {
   });
   const uiStyleSelect = $("#uiStyle");
   uiStyleSelect.addEventListener("change", () => {
-    if (["original", "dark", "blue"].includes(uiStyleSelect.value)) uiStylePreference = uiStyleSelect.value;
+    if (VALID_UI_STYLES.includes(uiStyleSelect.value)) uiStylePreference = uiStyleSelect.value;
     try { localStorage.setItem("lcb.ui-style", uiStylePreference); }
     catch { /* The current page still keeps the selected style. */ }
     applyUiStyle();
   });
+  const rlThemeModeSwitch = $("#rlThemeModeSwitch");
+  if (rlThemeModeSwitch) {
+    rlThemeModeSwitch.addEventListener("click", () => {
+      if (intrusiveCallRevealed()) return;
+      uiStylePreference = uiStylePreference === "rhine-archival" ? "rhine" : "rhine-archival";
+      try { localStorage.setItem("lcb.ui-style", uiStylePreference); }
+      catch { /* The current page still keeps the selected style. */ }
+      applyUiStyle();
+    });
+  }
   applyUiStyle();
   new ResizeObserver(() => {
     prepareMapViewport();
@@ -12836,8 +13389,10 @@ function bindControls() {
     if (dialog?.id === "recognitionDialog" && state.recognition.mode === "manual" && !state.recognition.busy) {
       setRecognitionMode("screenshot");
     }
+    if (dialog?.id === "assetToolsDialog") dialog.classList.remove("operator-import-simple");
     if (dialog?.id === "commandConsole") openCommandConsole();
     else if (dialog?.id === "hunterPickerDialog") openHunterPicker();
+    else if (dialog?.id === "operatorPickerDialog") openOperatorPicker();
     else if (dialog instanceof HTMLDialogElement && !dialog.open) dialog.showModal();
     document.querySelectorAll(".app-menu[open]").forEach((menu) => { menu.open = false; });
   }));
@@ -12873,6 +13428,7 @@ function bindControls() {
   if (placementToggle) placementToggle.checked = state.manualHunterPlacement;
   placementToggle?.addEventListener("change", (event) => setManualHunterPlacement(event.target.checked));
   $("#advanceButton").addEventListener("click", () => executeMapCommand("hunter advance", { echo: false }));
+  $("#pursuitAlertDismiss")?.addEventListener("click", dismissPursuitAlertEffects);
   $("#autoDistributeHunter")?.addEventListener("click", autoDistributeHunter);
   $("#startHunterSession")?.addEventListener("click", beginHunterSession);
   $("#skipPlayerTurn").addEventListener("click", skipCurrentPlayerTurn);
@@ -12920,7 +13476,11 @@ function bindControls() {
   $("#redoButton")?.addEventListener("click", () => executeMapCommand("redo", { echo: false }));
   $("#resetButton").addEventListener("click", () => executeMapCommand("reset", { echo: false }));
   $("#resetAllFloorsButton")?.addEventListener("click", () => executeMapCommand("reset all", { echo: false }));
-  $("#clearLogButton").addEventListener("click", () => executeMapCommand("log clear", { echo: false }));
+  $("#clearLogButton")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    executeMapCommand("log clear", { echo: false });
+  });
   $("#fitButton").addEventListener("click", () => executeMapCommand("view fit", { echo: false }));
   $("#constructionSelect").addEventListener("change", (event) => executeMapCommand(`map set ${event.target.value}`, { echo: false }));
   $("#sideConstructionSelect")?.addEventListener("change", (event) => {
@@ -12979,7 +13539,7 @@ function bindControls() {
     $("#mapDebugToolsDialog")?.close();
     setDebugStatus(`已选择${markerLabel(state.dragType)}标记，请点击地图上的空节点放置。`);
   });
-  $("#hunterSelect").addEventListener("change", (event) => executeMapCommand(`hunter select ${event.target.value}`, { echo: false }));
+  $("#hunterSelect")?.addEventListener("change", (event) => executeMapCommand(`hunter select ${event.target.value}`, { echo: false }));
   $("#hunterRosterSearch").addEventListener("input", renderHunterRoster);
   $("#hunterSelectMenu").addEventListener("click", async (event) => {
     const choice = event.target.closest("[data-hunter-choice]");
@@ -13013,11 +13573,163 @@ function bindControls() {
   };
   $("#confirmOperatorSelection")?.addEventListener("click", () => confirmOperatorSelection("#operatorSelect"));
   $("#confirmOperatorSelectionMenu")?.addEventListener("click", () => confirmOperatorSelection("#operatorSelectMenu", true));
-  $("#setDefaultOperator")?.addEventListener("click", () => {
-    const id = $("#operatorSelectMenu").value;
-    if (!saveDefaultOperator(id)) return;
-    setOperatorType(id);
+  $("#operatorRosterSearch")?.addEventListener("input", renderOperatorCharacterGrid);
+  $("#operatorCharacterGrid")?.addEventListener("click", (event) => {
+    const card = event.target.closest("[data-operator-character]");
+    if (!card) return;
+    selectedPickerCharacter = card.dataset.operatorCharacter;
+    const entries = operatorGroups().get(selectedPickerCharacter) || [];
+    selectedPickerOperatorId = entries.find(({ id }) => id === state.operatorId)?.id
+      || entries.find(({ id }) => id === state.defaultOperatorId)?.id
+      || entries[0]?.id || "";
+    for (const item of $("#operatorCharacterGrid").querySelectorAll(".operator-card")) {
+      item.setAttribute("aria-selected", String(item === card));
+    }
+    renderOperatorSkinList();
+  });
+  $("#operatorCharacterGrid")?.addEventListener("dblclick", (event) => {
+    const card = event.target.closest("[data-operator-character]");
+    if (!card) return;
+    selectedPickerCharacter = card.dataset.operatorCharacter;
+    const entries = operatorGroups().get(selectedPickerCharacter) || [];
+    selectedPickerOperatorId = entries.find(({ id }) => id === state.operatorId)?.id
+      || entries.find(({ id }) => id === state.defaultOperatorId)?.id
+      || entries[0]?.id || "";
+    renderOperatorSkinList();
+    confirmOperatorSelection("#operatorSelectMenu", true);
+  });
+  $("#operatorSkinList")?.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-skin-id]");
+    if (!chip) return;
+    selectedPickerOperatorId = chip.dataset.skinId;
+    renderOperatorSkinList();
+  });
+  let operatorContextTarget = null;
+  const operatorContextMenu = $("#operatorContextMenu");
+  const hideOperatorContextMenu = () => {
+    operatorContextTarget = null;
+    if (operatorContextMenu) operatorContextMenu.hidden = true;
+  };
+  const openOperatorContextMenu = (event, character, operatorId) => {
+    if (!operatorContextMenu || !operatorId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const def = state.assets?.operators?.[operatorId];
+    if (!def) return;
+    operatorContextTarget = { character, id: operatorId };
+    const titleEl = $("#operatorContextTitle");
+    if (titleEl) {
+      const skinText = def.skinName && def.skinName !== "默认" ? ` · ${def.skinName}` : "";
+      titleEl.textContent = `${character}${skinText}`;
+    }
+    const setDefaultBtn = $("#operatorCtxSetDefault");
+    if (setDefaultBtn) {
+      const alreadyDefault = operatorId === state.defaultOperatorId;
+      setDefaultBtn.disabled = alreadyDefault;
+      setDefaultBtn.textContent = alreadyDefault ? "当前已是默认角色" : "设为默认角色";
+    }
+    const deleteBtn = $("#operatorCtxDelete");
+    if (deleteBtn) {
+      const canDelete = Boolean(window.LCBDesktop?.deleteImportedAsset && def.userImported);
+      deleteBtn.disabled = !canDelete;
+      if (!window.LCBDesktop?.deleteImportedAsset) deleteBtn.textContent = "删除角色（仅桌面端）";
+      else if (def.userImported) deleteBtn.textContent = def.builtIn ? "移除自定义覆盖…" : "删除该角色…";
+      else deleteBtn.textContent = "删除角色（内置不可删）";
+    }
+    operatorContextMenu.hidden = false;
+    const rect = operatorContextMenu.getBoundingClientRect();
+    const left = Math.min(event.clientX, Math.max(8, window.innerWidth - rect.width - 10));
+    const top = Math.min(event.clientY, Math.max(8, window.innerHeight - rect.height - 10));
+    operatorContextMenu.style.left = `${left}px`;
+    operatorContextMenu.style.top = `${top}px`;
+  };
+  $("#operatorCharacterGrid")?.addEventListener("contextmenu", (event) => {
+    const card = event.target.closest("[data-operator-character]");
+    if (!card) return;
+    selectedPickerCharacter = card.dataset.operatorCharacter;
+    const entries = operatorGroups().get(selectedPickerCharacter) || [];
+    selectedPickerOperatorId = entries.find(({ id }) => id === state.operatorId)?.id
+      || entries.find(({ id }) => id === state.defaultOperatorId)?.id
+      || entries[0]?.id || "";
+    for (const item of $("#operatorCharacterGrid").querySelectorAll(".operator-card")) {
+      item.setAttribute("aria-selected", String(item === card));
+    }
+    renderOperatorSkinList();
+    openOperatorContextMenu(event, selectedPickerCharacter, selectedPickerOperatorId);
+  });
+  $("#operatorSkinList")?.addEventListener("contextmenu", (event) => {
+    const chip = event.target.closest("[data-skin-id]");
+    if (!chip) return;
+    selectedPickerOperatorId = chip.dataset.skinId;
+    renderOperatorSkinList();
+    openOperatorContextMenu(event, selectedPickerCharacter, selectedPickerOperatorId);
+  });
+  $("#operatorCtxSelect")?.addEventListener("click", () => {
+    const target = operatorContextTarget;
+    hideOperatorContextMenu();
+    if (!target?.id) return;
+    setOperatorType(target.id);
     $("#operatorPickerDialog")?.close();
+  });
+  $("#operatorCtxSetDefault")?.addEventListener("click", () => {
+    const target = operatorContextTarget;
+    hideOperatorContextMenu();
+    if (!target?.id || !saveDefaultOperator(target.id)) return;
+    setOperatorType(target.id);
+    renderOperatorCharacterGrid();
+  });
+  $("#operatorCtxDelete")?.addEventListener("click", async () => {
+    const target = operatorContextTarget;
+    hideOperatorContextMenu();
+    if (!target?.id || !window.LCBDesktop?.deleteImportedAsset) return;
+    const def = state.assets?.operators?.[target.id];
+    const displayLabel = def?.displayName || target.character || target.id;
+    const msg = def?.builtIn
+      ? `确定移除「${displayLabel}」的自定义导入覆盖并恢复内置版本吗？`
+      : `确定永久删除用户导入角色「${displayLabel}」吗？此操作将清理对应的本地导入动画文件。`;
+    if (!window.confirm(msg)) return;
+    try {
+      await window.LCBDesktop.deleteImportedAsset({ collection: "operators", id: target.id });
+      const response = await fetch(ASSET_MANIFEST_URL, { cache: "no-store" });
+      if (response.ok) {
+        state.assets = await response.json();
+        window.LCB_ASSET_MANIFEST = state.assets;
+      }
+      const operators = state.assets?.operators || {};
+      const fallbackId = Object.keys(operators)[0] || "";
+      if (!operators[state.defaultOperatorId]) {
+        const nextDefault = Object.hasOwn(operators, DEFAULT_OPERATOR_ID) ? DEFAULT_OPERATOR_ID : fallbackId;
+        state.defaultOperatorId = nextDefault;
+        try {
+          if (nextDefault) localStorage.setItem(DEFAULT_OPERATOR_STORAGE_KEY, nextDefault);
+          else localStorage.removeItem(DEFAULT_OPERATOR_STORAGE_KEY);
+        } catch { /* Ignore storage errors. */ }
+      }
+      if (!operators[state.operatorId]) {
+        state.operatorId = Object.hasOwn(operators, state.defaultOperatorId) ? state.defaultOperatorId : fallbackId;
+      }
+      populateOperatorPicker();
+      renderOperatorCharacterGrid();
+      setOperatorAnimation("relax");
+      drawMap();
+      addLog(`已删除角色素材：${displayLabel}`, "good");
+    } catch (error) {
+      addLog(`删除角色失败：${error.message}`, "danger");
+    }
+  });
+  $("#operatorPickerDialog")?.addEventListener("click", (event) => {
+    if (operatorContextMenu && !operatorContextMenu.hidden && !event.target.closest("#operatorContextMenu")) {
+      hideOperatorContextMenu();
+    }
+  });
+  $("#operatorCharacterGrid")?.addEventListener("scroll", hideOperatorContextMenu, { passive: true });
+  $("#operatorPickerDialog")?.addEventListener("close", hideOperatorContextMenu);
+  $("#operatorPickerDialog")?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && operatorContextMenu && !operatorContextMenu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      hideOperatorContextMenu();
+    }
   });
   const openOperatorAssetImport = (characterName = "") => {
     const characterField = $("#assetProcessCharacter");
@@ -13026,7 +13738,9 @@ function bindControls() {
     $("#assetProcessCollection").value = "operators";
     $("#operatorPickerDialog")?.close();
     document.querySelectorAll(".app-menu[open]").forEach((menu) => { menu.open = false; });
-    $("#assetToolsDialog")?.showModal();
+    const dialog = $("#assetToolsDialog");
+    dialog?.classList.add("operator-import-simple");
+    dialog?.showModal();
   };
   $("#importOperatorAssetsMenu")?.addEventListener("click", () => openOperatorAssetImport());
   for (const [characterSelector, selector] of [["#operatorCharacterSelect", "#operatorSelect"], ["#operatorCharacterSelectMenu", "#operatorSelectMenu"]]) $(selector)?.addEventListener("change", (event) => {
@@ -13226,19 +13940,61 @@ function bindControls() {
     catch { /* the current choice still applies until reload */ }
   });
   const screenshotInput = $("#screenshotInput");
-  for (const button of [$("#quickScreenshotButton"), $("#screenshotPicker")]) {
-    button.addEventListener("click", () => {
-      recognitionApi().prepareRecognition?.().catch(() => {});
-      screenshotInput.click();
-    });
-  }
+  $("#quickPasteSyncButton")?.addEventListener("click", () => {
+    if (state.recognition.quickSyncMode === "window") {
+      captureSelectedWindow();
+      return;
+    }
+    recognitionApi().prepareRecognition?.().catch(() => {});
+    importRecognitionFromClipboard({ autoSync: true, keepQuietOnSuccess: true });
+  });
+  $("#topStopLiveCaptureButton")?.addEventListener("click", () => stopMonitoring());
+  $("#quickSyncModeSwitch")?.addEventListener("change", (event) => {
+    const nextMode = event.target.checked ? "window" : "clipboard";
+    state.recognition.quickSyncMode = nextMode;
+    try { localStorage.setItem(QUICK_SYNC_MODE_KEY, nextMode); }
+    catch { /* Keep current quick sync mode in memory when storage is unavailable. */ }
+    updateWindowCaptureControls();
+  });
+  $("#clipboardScreenshotButton").addEventListener("click", () => {
+    recognitionApi().prepareRecognition?.().catch(() => {});
+    importRecognitionFromClipboard();
+  });
+  $("#screenshotPicker").addEventListener("click", () => {
+    recognitionApi().prepareRecognition?.().catch(() => {});
+    screenshotInput.click();
+  });
   screenshotInput.addEventListener("change", () => importRecognitionFile(screenshotInput.files?.[0]));
+  const isEditableTarget = (target) => (
+    (target instanceof HTMLInputElement && !["button", "checkbox", "radio", "file"].includes(target.type))
+    || target instanceof HTMLTextAreaElement
+    || Boolean(target?.isContentEditable)
+  );
+  document.addEventListener("keydown", (event) => {
+    if (!$("#recognitionDialog")?.open || isEditableTarget(event.target)) return;
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.code !== "KeyV") return;
+    if (typeof window.LCBDesktop?.readClipboardImage !== "function") return;
+    event.preventDefault();
+    if (!event.repeat) {
+      recognitionApi().prepareRecognition?.().catch(() => {});
+      importRecognitionFromClipboard();
+    }
+  });
+  document.addEventListener("paste", (event) => {
+    if (!$("#recognitionDialog")?.open || isEditableTarget(event.target)) return;
+    if (typeof window.LCBDesktop?.readClipboardImage === "function") return;
+    const items = [...(event.clipboardData?.items || [])];
+    const imageItem = items.find((item) => item.type?.startsWith("image/"));
+    const file = imageItem?.getAsFile?.();
+    event.preventDefault();
+    recognitionApi().prepareRecognition?.().catch(() => {});
+    if (file) importRecognitionFile(file);
+    else importRecognitionFromClipboard();
+  });
   $("#refreshWindowsButton").addEventListener("click", refreshWindowSources);
   $("#previewMonitorSourceButton").addEventListener("click", previewMonitorSourceForCrop);
   $("#toggleMonitorButton").addEventListener("click", () => toggleMonitoring());
   $("#windowSourceSelect").addEventListener("change", updateWindowCaptureControls);
-  $("#captureLiveFrameButton").addEventListener("click", captureSelectedWindow);
-  $("#stopLiveCaptureButton").addEventListener("click", () => stopMonitoring());
   $("#recognitionDialog").addEventListener("close", (event) => {
     const recognition = state.recognition;
     if (event.currentTarget.open || (!recognition.monitorCropPreview && !recognition.selectingCrop)) return;
@@ -13270,7 +14026,13 @@ function bindControls() {
   $("#recognitionNodeFilter")?.addEventListener("change", () => { if (state.recognition.observation) renderRecognitionObservation(); });
   $("#exportRecognitionDiagnosticsButton")?.addEventListener("click", exportRecognitionDiagnostics);
   $("#mapFullscreenButton")?.addEventListener("click", () => executeMapCommand("fullscreen", { echo: false }));
-  $("#applyRecognitionButton").addEventListener("click", () => executeMapCommand("recognition apply", { echo: false }));
+  $("#applyRecognitionButton").addEventListener("click", async () => {
+    const result = await executeMapCommand("recognition apply", { echo: false });
+    if (result?.ok) {
+      const dialog = $("#recognitionDialog");
+      if (dialog?.open) dialog.close();
+    }
+  });
   $("#recognitionCropMode").addEventListener("change", changeCropMode); $("#manualCropButton").addEventListener("click", beginManualCrop); $("#recognitionCanvas").addEventListener("pointerdown", handleCropPointerDown); $("#recognitionCanvas").addEventListener("pointermove", handleCropPointerMove); $("#recognitionCanvas").addEventListener("pointerup", handleCropPointerUp);
 }
 
@@ -13281,12 +14043,28 @@ function bindAssetTools() {
   let selectedFiles = [];
   const desktop = window.LCBDesktop;
   const collection = $("#assetProcessCollection");
-  const input = document.createElement("input"); input.type = "file"; input.multiple = true; input.accept = ".webm,.png,.webp,.jpg,.jpeg";
-  const renderBatchClassification = () => {
+  const input = document.createElement("input"); input.type = "file"; input.multiple = true; input.accept = ".zip,.webm,.png,.webp,.jpg,.jpeg";
+  const renderBatchClassification = async () => {
     if (!classificationPreview) return;
-    if (!selectedFiles.length) { classificationPreview.textContent = "等待选择动画文件。"; return; }
+    if (!selectedFiles.length) { classificationPreview.textContent = "等待选择角色素材包（.zip）或动画文件。"; return; }
     if (mode.value !== "import") { classificationPreview.textContent = "将生成描边文件。"; return; }
-    const { planned, rejected } = planAnimationImports(selectedFiles, name => collection.value === "hunters"
+    let previewItems = selectedFiles;
+    const hasZips = selectedFiles.some((file) => String(typeof file === "string" ? file : file.name).toLowerCase().endsWith(".zip"));
+    if (hasZips) {
+      if (!desktop?.inspectAssetFiles) {
+        classificationPreview.textContent = "网页端暂不支持直接解包 .zip，请使用桌面端「角色素材包」导入或选择散装 WebM。";
+        return;
+      }
+      classificationPreview.textContent = "正在解析角色素材包…";
+      try {
+        const inspected = await desktop.inspectAssetFiles(selectedFiles);
+        previewItems = inspected.map((item) => item.name);
+      } catch (error) {
+        classificationPreview.textContent = `解析失败：${error.message}`;
+        return;
+      }
+    }
+    const { planned, rejected } = planAnimationImports(previewItems, name => collection.value === "hunters"
       ? { id: "hunter", ...animationImportName(name) }
       : classifyOperatorAnimation(name, state.assets));
     const lines = planned.map(({ characterName, skinName, key }) => [characterName, skinName, key].filter(Boolean).join(" · "));
@@ -13297,17 +14075,82 @@ function bindAssetTools() {
     $("#operatorPickerDialog")?.close();
     if (mode) mode.value = "import";
     const collection = $("#assetProcessCollection"); if (collection) collection.value = "operators";
-    $("#assetToolsDialog")?.showModal();
+    const dialog = $("#assetToolsDialog");
+    dialog?.classList.add("operator-import-simple");
+    dialog?.showModal();
   });
   const manualIdentity = $("#assetManualIdentityFields");
+  const onlineBox = $("#onlineOperatorFetchBox");
+  const onlineInput = $("#onlineOperatorInput");
+  const onlineForce = $("#onlineOperatorForce");
+  const onlineFetchBtn = $("#onlineOperatorFetchButton");
+  const onlineStatus = $("#onlineOperatorFetchStatus");
   const updateAssetModeUi = () => {
     if (directory) directory.hidden = mode?.value !== "outline" || !desktop?.chooseAssetDirectory;
     if (manualIdentity) manualIdentity.hidden = collection?.value !== "hunters";
+    if (onlineBox) onlineBox.hidden = !desktop?.fetchAndImportOperators || (collection?.value === "hunters");
     renderBatchClassification();
   };
   mode?.addEventListener("change", updateAssetModeUi);
   collection?.addEventListener("change", updateAssetModeUi);
   updateAssetModeUi();
+  desktop?.onOperatorFetchProgress?.((payload) => {
+    if (onlineStatus && payload?.message) onlineStatus.textContent = payload.message;
+  });
+  const runOnlineOperatorFetch = async () => {
+    if (!desktop?.fetchAndImportOperators) return;
+    const query = String(onlineInput?.value || "").trim();
+    if (!query) {
+      if (onlineStatus) onlineStatus.textContent = "请先输入至少一个干员昵称（例如：艾雅法拉 史尔特尔）。";
+      onlineInput?.focus();
+      return;
+    }
+    if (onlineFetchBtn) onlineFetchBtn.disabled = true;
+    const processBtn = $("#processAssetButton");
+    if (processBtn) processBtn.disabled = true;
+    if (onlineStatus) onlineStatus.textContent = `正在连接 PRTS 获取「${query}」…`;
+    try {
+      const radius = Number($("#assetProcessRadius")?.value) || 10;
+      const result = await desktop.fetchAndImportOperators({
+        query,
+        force: Boolean(onlineForce?.checked),
+        radius,
+      });
+      if (result.manifestUpdated) {
+        const response = await fetch(ASSET_MANIFEST_URL, { cache: "no-store" });
+        if (response.ok) {
+          state.assets = await response.json();
+          window.LCB_ASSET_MANIFEST = state.assets;
+          populateOperatorPicker();
+          if (result.importedIds?.length === 1) setOperatorType(result.importedIds[0]);
+          drawMap();
+        }
+      }
+      const okNames = (result.fetchResults || [])
+        .filter((r) => r.status === "created" || r.status === "reused")
+        .map((r) => (r.skinName && r.skinName !== "默认" ? `${r.characterName}·${r.skinName}` : r.characterName));
+      const failText = (result.failed || []).map((f) => `${f.characterName}(${f.error})`).join("；");
+      const summaryParts = [];
+      if (okNames.length) summaryParts.push(`已导入 ${okNames.join("、")}（新增 ${result.added ?? 0} 段、替换 ${result.replaced ?? 0} 段），素材包已存入「${result.packDir}」`);
+      if (failText) summaryParts.push(`失败：${failText}`);
+      const finalMsg = summaryParts.join("；") || "未生成可导入素材。";
+      if (onlineStatus) onlineStatus.textContent = finalMsg;
+      if (okNames.length && !failText && onlineInput) onlineInput.value = "";
+      addLog(finalMsg, failText && !okNames.length ? "danger" : "good");
+    } catch (error) {
+      if (onlineStatus) onlineStatus.textContent = `抓取失败：${error.message}`;
+    } finally {
+      if (onlineFetchBtn) onlineFetchBtn.disabled = false;
+      if (processBtn) processBtn.disabled = false;
+    }
+  };
+  onlineFetchBtn?.addEventListener("click", runOnlineOperatorFetch);
+  onlineInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      runOnlineOperatorFetch();
+    }
+  });
   $("#chooseAssetFilesButton")?.addEventListener("click", async () => {
     try {
       if (desktop?.chooseAssetFiles) selectedFiles = await desktop.chooseAssetFiles();
@@ -13343,7 +14186,12 @@ function bindAssetTools() {
         if (files.length !== selectedFiles.length) throw new Error("无法读取所选文件的本地路径，请重新通过文件选择器选择素材。");
         const request = { files, mode: mode?.value, collection: $("#assetProcessCollection")?.value, assetId: $("#assetProcessId")?.value, displayName: $("#assetProcessDisplayName")?.value, characterName: $("#assetProcessCharacter")?.value, skinName: $("#assetProcessSkin")?.value, slot: $("#assetProcessSlot")?.value, radius: $("#assetProcessRadius")?.value, outputDirectory: directory?.dataset.path };
         const result = await desktop.processAssets(request);
-        status.textContent = result.manifestUpdated ? `批量导入完成：新增 ${result.added ?? result.outputs.length} 个，替换 ${result.replaced ?? 0} 个，归入 ${result.importedIds?.length ?? 1} 个角色皮肤。` : `已生成 ${result.outputs.length} 个描边文件。`;
+        if (result.manifestUpdated) {
+          const fastNote = result.fastImported ? `（其中 ${result.fastImported} 个预描边动画秒级入库）` : "";
+          status.textContent = `批量导入完成：新增 ${result.added ?? result.outputs.length} 个，替换 ${result.replaced ?? 0} 个，归入 ${result.importedIds?.length ?? 1} 个角色皮肤${fastNote}。`;
+        } else {
+          status.textContent = `已生成 ${result.outputs.length} 个描边文件。`;
+        }
         if (result.rejected?.length) status.textContent += result.rejected.join("；");
           if (result.manifestUpdated) {
           const response = await fetch(ASSET_MANIFEST_URL, { cache: "no-store" });
@@ -13420,7 +14268,7 @@ async function boot() {
     try { state.recognition.artifactMatcher = await createArtifactMatcher({ basePath: state.assets.basePath || "assets" }); }
     catch (artifactError) { console.warn("加工品模板未加载", artifactError); }
     shortcutCommand = await bindShortcuts();
-    bindCommandConsole(); bindControls(); updateMapFullscreenButton(); updateRecognitionDebugUi(); await refreshCvRuntimeStatus(); setRecognitionMode("manual");
+    bindCommandConsole(); bindControls(); updateMapFullscreenButton(); updateRecognitionDebugUi(); await refreshCvRuntimeStatus(); setRecognitionMode("manual"); renderEventLog();
     showOnFirstVisit = bindOnboarding({
       guide: $("#helpDialog"),
       read: () => ({
@@ -13463,6 +14311,7 @@ async function boot() {
     });
     $("#saveMenu").addEventListener("cancel", (event) => event.preventDefault());
     $("#returnToSaveMenu").addEventListener("click", returnToSaveMenu);
+    $("#brandReturnToSaveMenu")?.addEventListener("click", returnToSaveMenu);
     if (new URLSearchParams(location.search).get("preview") === "freeze") {
       setGameMode(DEFAULT_GAME_MODE);
       selectConstruction(state.constructionId, false);

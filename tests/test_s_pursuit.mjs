@@ -174,9 +174,9 @@ test("S pursuit plays the countdown alarm and cuts it off on escape or capture",
   assert.match(app, /function releaseSPursuitGrab\(\)[\s\S]*?stopSPursuitCountdown\(\);/);
   assert.match(app, /pursuit.status = "caught";\s+stopSPursuitCountdown\(\);/);
   const path = assets.sounds.intrusiveCall.countdown.path;
-  assert.equal(path, "audio/intrusive-call/countdown-alarm.wav");
+  assert.equal(path, "audio/intrusive-call/countdown-alarm.ogg");
   const audio = readFileSync(new URL("../assets/" + path, import.meta.url));
-  assert.equal(audio.toString("ascii", 8, 12), "WAVE");
+  assert.equal(audio.toString("ascii", 0, 4), "OggS");
 });
 
 test("S pursuit cannot advance until each required clip finishes and stale end events are ignored", () => {

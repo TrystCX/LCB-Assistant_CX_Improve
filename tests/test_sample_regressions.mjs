@@ -70,8 +70,9 @@ test("map-first menus open tool dialogs and node context actions use every comma
   const source = readFileSync(resolve("app.js"), "utf8");
   const markup = readFileSync(resolve("index.html"), "utf8");
   const styles = readFileSync(resolve("styles.css"), "utf8");
-  for (const label of ["会话", "角色", "追猎者", "地图与工具"]) assert.match(markup, new RegExp(`<summary>${label}<\\/summary>`));
-  assert.match(markup, /data-open-dialog="operatorPickerDialog">选择玩家贴图/);
+  for (const label of ["会话", "追猎者", "地图与工具"]) assert.match(markup, new RegExp(`<summary>${label}<\\/summary>`));
+  assert.match(markup, /id="openOperatorPickerButton" data-open-dialog="operatorPickerDialog">角色<\/button>/);
+  assert.doesNotMatch(markup, /播放角色互动/);
   assert.match(markup, /data-open-dialog="hunterPickerDialog">选择追猎者/);
   assert.match(markup, /id="operatorSelectMenu"/);
   assert.match(markup, /id="hunterSelectMenu"/);
@@ -411,7 +412,7 @@ test("desktop window sync captures a single screenshot only when requested", () 
   assert.match(appSource, /desktopSourceSelector: desktopApi\?\.selectDisplaySource/);
   assert.match(appSource, /desktopSourceCapture: desktopApi\?\.captureWindow/);
   assert.match(preloadSource, /selectDisplaySource/);
-  assert.match(appSource, /\$\("#captureLiveFrameButton"\)\.addEventListener\("click", captureSelectedWindow\)/);
+  assert.match(appSource, /\$\("#quickPasteSyncButton"\)\?\.addEventListener\("click",[\s\S]*captureSelectedWindow\(\)/);
   assert.match(appSource, /if \(windowSnapshot \|\| \(state\.recognition\.mode === "screenshot"/);
   const sync = appSource.slice(appSource.indexOf("async function captureSelectedWindow"), appSource.indexOf("async function toggleMonitoring"));
   assert.equal((sync.match(/recognitionApi\(\)\.captureWindow\(/g) || []).length, 1);

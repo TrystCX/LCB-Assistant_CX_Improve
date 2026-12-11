@@ -53,9 +53,18 @@ function userAssetStore(profile, basePath) {
     const base = JSON.parse(fs.readFileSync(basePath, "utf8"));
     const overlay = readOverlay();
     for (const collection of ["operators", "enemies"]) {
+      for (const [id, data] of Object.entries(base[collection] || {})) {
+        base[collection][id] = { ...data, builtIn: true, userImported: false };
+      }
       for (const [id, data] of Object.entries(overlay[collection] || {})) {
         const original = base[collection][id];
-        base[collection][id] = { ...original, ...data, animations: { ...original?.animations, ...data.animations } };
+        base[collection][id] = {
+          ...original,
+          ...data,
+          animations: { ...original?.animations, ...data.animations },
+          builtIn: Boolean(original),
+          userImported: true,
+        };
       }
     }
     return base;
@@ -98,6 +107,24 @@ function userAssetStore(profile, basePath) {
     removeReplacedClips(directory, replaced, overlay);
     return outputs;
   }
-  return { manifest, mediaPath, commit };
+  function remove(collection, id) {
+    if (!["operators", "enemies"].includes(collection)) throw new Error("无效的素材类别。");
+    if (!id || Object.hasOwn(Object.prototype, id) || id === "prototype") throw new Error("无效的角色编号。");
+    const overlay = readOverlay();
+    const entries = overlay[collection];
+    const target = entries?.[id];
+    if (!target) throw new Error("该角色为内置素材，无法删除。");
+    const removedClips = new Set();
+    for (const asset of Object.values(target.animations || {})) {
+      if (IMPORTED_CLIP.test(asset?.path || "")) removedClips.add(asset.path);
+    }
+    delete entries[id];
+    if (!Object.keys(entries).length) delete overlay[collection];
+    writeJson(index, overlay);
+    removeReplacedClips(directory, removedClips, overlay);
+    const base = JSON.parse(fs.readFileSync(basePath, "utf8"));
+    return { deletedId: id, restoredBuiltin: Boolean(base[collection]?.[id]) };
+  }
+  return { manifest, mediaPath, commit, remove };
 }
 module.exports = { userAssetStore, readJson, writeJson };

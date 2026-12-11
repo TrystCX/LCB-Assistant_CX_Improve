@@ -95,7 +95,11 @@ export async function bindShortcuts() {
       command(["set", recording, fromEvent(event)]).catch(showError);
       return;
     }
-    if (event.defaultPrevented || document.querySelector("dialog[open]") || event.target.closest?.("input,select,textarea,[contenteditable=true]")) return;
+    const target = event.target;
+    const isTextEditable = (target instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "reset", "file"].includes(target.type))
+      || target instanceof HTMLTextAreaElement
+      || Boolean(target?.closest?.('[contenteditable="true"]'));
+    if (event.defaultPrevented || document.querySelector("dialog[open]") || isTextEditable) return;
     const id = Object.keys(keys).find(k => keys[k] === fromEvent(event));
     if (!id) return;
     event.preventDefault();

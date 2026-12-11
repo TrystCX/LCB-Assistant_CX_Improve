@@ -1,13 +1,15 @@
-const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, dialog, shell } = require("electron");
+const { app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, dialog, Menu, shell } = require("electron");
 const { readHunterConfig } = require("./hunter-config.cjs");
 const { mergeHunterRatesConfig } = require("./hunter-rates-config.cjs");
 const { spawn } = require("node:child_process");
 const http = require("node:http");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..");
-const MIME_TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".cjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".webm": "video/webm", ".wav": "audio/wav", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml" };
+const MIME_TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".cjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".webm": "video/webm", ".wav": "audio/wav", ".ogg": "audio/ogg", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml" };
 const CV_ALGORITHM = "MAA masked multi-scale template matching + ORB/BFMatcher(Hamming)/Lowe/RANSAC fallback";
 const OCR_REQUEST_TIMEOUT_MS = 60000;
 const WINDOW_SYNC_SHORTCUT = "Ctrl+Shift+F8";
@@ -84,6 +86,18 @@ ipcMain.handle("lcb:set-display-source", async (_event, sourceId) => {
 });
 
 ipcMain.handle("lcb:windows", async () => windowSources());
+
+ipcMain.handle("lcb:read-clipboard-image", async () => {
+  const image = clipboard.readImage();
+  if (!image || image.isEmpty()) return { hasImage: false };
+  const size = image.getSize();
+  return {
+    hasImage: true,
+    dataUrl: image.toDataURL(),
+    width: size.width,
+    height: size.height
+  };
+});
 
 function clearWindowSyncShortcut(contents) {
   if (windowSyncShortcutOwner !== contents) return;
@@ -404,11 +418,83 @@ ipcMain.handle("lcb:cv-runtime-status", () => cvRuntimeStatus());
 
 const selectedAssetPaths = new Set();
 const selectedAssetDirectories = new Set();
+function defaultOperatorPackDir() {
+  const candidates = [
+    app.isPackaged ? path.resolve(path.dirname(process.execPath), "..", "角色素材包") : null,
+    app.isPackaged ? path.resolve(path.dirname(process.execPath), "角色素材包") : null,
+    path.join(PROJECT_ROOT, "角色素材包"),
+    path.resolve(PROJECT_ROOT, "..", "LCBAssistant-EXE", "角色素材包"),
+    path.join(app.getPath("downloads"), "LCBAssistant-EXE", "角色素材包"),
+  ].filter(Boolean);
+  return candidates.find((dir) => {
+    try { return fs.statSync(dir).isDirectory(); }
+    catch { return false; }
+  });
+}
+async function loadZipUtil() {
+  return import(pathToFileURL(path.join(PROJECT_ROOT, "tools", "operator-packager", "zip-util.mjs")).href);
+}
+function readPackageMeta(dir) {
+  const metaPath = path.join(dir, "pack-meta.json");
+  if (!fs.existsSync(metaPath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function isPreOutlinedPackageDir(dir) {
+  return readPackageMeta(dir)?.outlined === true;
+}
 ipcMain.handle("lcb:choose-asset-files", async () => {
-  const result = await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"], filters: [{ name: "动画与图片", extensions: ["webm", "png", "webp", "jpg", "jpeg"] }] });
+  const defaultPath = defaultOperatorPackDir();
+  const result = await dialog.showOpenDialog({
+    ...(defaultPath ? { defaultPath } : {}),
+    properties: ["openFile", "multiSelections"],
+    filters: [
+      { name: "角色素材包与动画", extensions: ["zip", "webm", "png", "webp", "jpg", "jpeg"] },
+      { name: "角色素材包 (ZIP)", extensions: ["zip"] },
+      { name: "动画与图片", extensions: ["webm", "png", "webp", "jpg", "jpeg"] },
+    ],
+  });
   if (result.canceled) return [];
   result.filePaths.forEach((file) => selectedAssetPaths.add(path.resolve(file)));
   return result.filePaths;
+});
+ipcMain.handle("lcb:inspect-asset-files", async (_event, files = []) => {
+  const list = Array.isArray(files) ? files.map((file) => path.resolve(String(file))) : [];
+  if (list.some((file) => !selectedAssetPaths.has(file))) {
+    throw new Error("素材列表已过期，请重新通过文件选择器选择。");
+  }
+  const { listZipEntries } = await loadZipUtil();
+  const inspected = [];
+  for (const file of list) {
+    if (path.extname(file).toLowerCase() !== ".zip") {
+      inspected.push({ name: path.basename(file), source: file, preOutlined: false });
+      continue;
+    }
+    const zipEntries = listZipEntries(file);
+    const metaEntry = zipEntries.find((entry) => !entry.isDirectory && path.basename(entry.name).toLowerCase() === "pack-meta.json");
+    const webms = zipEntries.filter((entry) => {
+      if (entry.isDirectory) return false;
+      const base = path.basename(entry.name);
+      if (entry.name.startsWith("__MACOSX/") || base.startsWith(".")) return false;
+      return /\.webm$/i.test(base);
+    });
+    if (!webms.length) {
+      throw new Error(`角色素材包内未找到 WebM 动画：${path.basename(file)}`);
+    }
+    for (const entry of webms) {
+      inspected.push({
+        name: path.basename(entry.name),
+        source: file,
+        fromZip: path.basename(file),
+        hasMeta: Boolean(metaEntry),
+      });
+    }
+  }
+  return inspected;
 });
 ipcMain.handle("lcb:choose-asset-directory", async () => {
   const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
@@ -450,46 +536,205 @@ ipcMain.handle("lcb:set-shortcuts", (_event, keys) => {
   if (!keys || Object.keys(keys).length > 32 || !Object.entries(keys).every(([k,v]) => /^[a-z]+$/.test(k) && typeof v === "string" && v.length <= 32)) throw Error("无效快捷键设置。");
   writeJson(shortcutFile(), keys);
 });
-ipcMain.handle("lcb:process-assets", async (_event, request = {}) => {
-  const files = Array.isArray(request.files) ? request.files : [];
-  if (files.length > 1000) throw new Error("单次最多处理 1000 个文件，请分成几批导入。");
-  if (!files.length) throw new Error("未选择素材文件。");
-  const { pathToFileURL } = require("node:url");
+function ensureOperatorPackDir() {
+  const existing = defaultOperatorPackDir();
+  if (existing) return existing;
+  const preferred = app.isPackaged
+    ? path.resolve(path.dirname(process.execPath), "..", "角色素材包")
+    : path.resolve(PROJECT_ROOT, "..", "LCBAssistant-EXE", "角色素材包");
+  try {
+    fs.mkdirSync(preferred, { recursive: true });
+    return preferred;
+  } catch {
+    const fallback = path.join(app.getPath("userData"), "operator-packs");
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+}
+function bundledFfmpegPath() {
+  if (app.isPackaged) {
+    const resFfmpeg = path.join(process.resourcesPath, "ffmpeg.exe");
+    if (fs.existsSync(resFfmpeg)) return resFfmpeg;
+  }
+  const devFfmpeg = path.join(PROJECT_ROOT, "node_modules", "ffmpeg-static", "ffmpeg.exe");
+  if (fs.existsSync(devFfmpeg)) return devFfmpeg;
+  return "ffmpeg";
+}
+async function importAssetPathsIntoStore(rawPaths, request = {}) {
   if (app.isPackaged) process.env.FFMPEG_PATH ||= path.join(process.resourcesPath, "ffmpeg.exe");
   const processor = await import(pathToFileURL(path.join(PROJECT_ROOT, "tools", "process-asset-outline.mjs")).href);
   const mode = request.mode === "import" ? "import" : "outline";
   const collection = request.collection === "hunters" ? "enemies" : "operators";
-  const sourcePaths = files.map((file) => path.resolve(String(file)));
-  if (sourcePaths.some((file) => !selectedAssetPaths.has(file))) throw new Error("素材列表已过期，请重新通过文件选择器选择。");
-  if (sourcePaths.some((file) => !fs.existsSync(file))) throw new Error("所选素材已移动或删除，请重新选择。");
-  if (mode !== "import") {
-    const requestedDirectory = request.outputDirectory ? path.resolve(request.outputDirectory) : null;
-    if (requestedDirectory && !selectedAssetDirectories.has(requestedDirectory)) throw new Error("输出目录未通过目录选择器确认。");
-    const destinationRoot = requestedDirectory || path.dirname(sourcePaths[0]);
-    const outputs = [];
-    for (const source of sourcePaths) {
-      const extension = path.extname(source);
-      const target = path.join(destinationRoot, `${path.basename(source, extension)}_outlined_stable${extension.toLowerCase() === ".webm" ? ".webm" : ".png"}`);
-      await processor.processAsset(source, target, { profile: "sprite-import", radius: request.radius }); outputs.push(target);
+  const hasZips = rawPaths.some((file) => path.extname(file).toLowerCase() === ".zip");
+  const tmpDir = hasZips ? fs.mkdtempSync(path.join(os.tmpdir(), "lcb-zip-import-")) : null;
+  try {
+    const sourcePaths = [];
+    const preOutlinedFiles = new Set();
+    const sourceMetaMap = new Map();
+    if (hasZips) {
+      const { extractZip } = await loadZipUtil();
+      for (const [index, file] of rawPaths.entries()) {
+        if (path.extname(file).toLowerCase() !== ".zip") {
+          sourcePaths.push(file);
+          continue;
+        }
+        const subDir = path.join(tmpDir, `pack-${index}`);
+        const extracted = extractZip(file, subDir);
+        const mediaFiles = extracted.filter((entry) => {
+          const base = path.basename(entry.name);
+          if (entry.name.startsWith("__MACOSX/") || base.startsWith(".")) return false;
+          return /\.(webm|png|webp|jpe?g)$/i.test(base);
+        });
+        if (!mediaFiles.length) throw new Error(`角色素材包内未找到可用素材：${path.basename(file)}`);
+        const rootMeta = readPackageMeta(subDir);
+        for (const item of mediaFiles) {
+          sourcePaths.push(item.fullPath);
+          const itemMeta = readPackageMeta(path.dirname(item.fullPath)) || rootMeta;
+          if (itemMeta) sourceMetaMap.set(item.fullPath, itemMeta);
+          if (rootMeta?.outlined === true || itemMeta?.outlined === true) {
+            preOutlinedFiles.add(item.fullPath);
+          }
+        }
+      }
+    } else {
+      sourcePaths.push(...rawPaths);
     }
-    return { mode, outputs, importedIds: [], classified: [], replaced: 0, added: 0, manifestUpdated: false };
+
+    if (mode !== "import") {
+      const requestedDirectory = request.outputDirectory ? path.resolve(request.outputDirectory) : null;
+      if (requestedDirectory && !selectedAssetDirectories.has(requestedDirectory)) throw new Error("输出目录未通过目录选择器确认。");
+      const destinationRoot = requestedDirectory || path.dirname(rawPaths[0]);
+      const outputs = [];
+      for (const source of sourcePaths) {
+        const extension = path.extname(source);
+        const target = path.join(destinationRoot, `${path.basename(source, extension)}_outlined_stable${extension.toLowerCase() === ".webm" ? ".webm" : ".png"}`);
+        await processor.processAsset(source, target, { profile: "sprite-import", radius: request.radius }); outputs.push(target);
+      }
+      return { mode, outputs, importedIds: [], classified: [], rejected: [], replaced: 0, added: 0, fastImported: 0, manifestUpdated: false };
+    }
+
+    const store = assetsForUser();
+    const manifest = store.manifest();
+    const entities = manifest[collection];
+    const { animationImportName, classifyOperatorAnimation, isRandomOperatorAnimation, planAnimationImports } =
+      await import(pathToFileURL(path.join(PROJECT_ROOT, "ui", "animation-import.mjs")).href);
+    const { planned, rejected } = planAnimationImports(sourcePaths, (source) => {
+      if (collection !== "operators") {
+        return { id: processor.normalizeAssetId(request.assetId || "imported_asset"), characterName: request.displayName || request.assetId || "imported_asset", skinName: "默认", ...animationImportName(source) };
+      }
+      const meta = sourceMetaMap.get(source);
+      if (meta?.characterName && meta?.skinName) {
+        const { key } = animationImportName(source);
+        const fallbackId = `${meta.characterName}_${meta.skinName}`.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, "_").replace(/^[_-]+|[_-]+$/g, "").slice(0, 64);
+        const metaId = typeof meta.id === "string" ? meta.id.trim() : "";
+        const id = (metaId && !Object.hasOwn(Object.prototype, metaId) && metaId !== "prototype") ? metaId : fallbackId;
+        return { id, key, characterName: String(meta.characterName), skinName: String(meta.skinName) };
+      }
+      return classifyOperatorAnimation(source, manifest);
+    });
+    if (!planned.length) throw new Error(rejected.join("；"));
+    let fastImported = 0;
+    for (const item of planned) {
+      item.existing = Boolean(entities[item.id]?.animations?.[item.key]);
+      item.randomIdle = collection === "operators" && isRandomOperatorAnimation(item.key);
+    }
+    const outputs = await store.commit(collection, planned, async (source, target) => {
+      if (preOutlinedFiles.has(source)) {
+        fastImported += 1;
+        await fs.promises.copyFile(source, target);
+        return;
+      }
+      await processor.processAsset(source, target, { profile: "sprite-import", radius: request.radius });
+    });
+    return {
+      mode,
+      outputs,
+      importedId: planned[0].id,
+      importedIds: [...new Set(planned.map((item) => item.id))],
+      classified: planned.map(({ id, characterName, skinName, key }) => ({ id, characterName, skinName, key })),
+      rejected,
+      replaced: planned.filter((item) => item.existing).length,
+      added: planned.filter((item) => !item.existing).length,
+      fastImported,
+      manifestUpdated: true,
+    };
+  } finally {
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-  const store = assetsForUser();
-  const manifest = store.manifest();
-  const entities = manifest[collection];
-  const { animationImportName, classifyOperatorAnimation, isRandomOperatorAnimation, planAnimationImports } =
-    await import(pathToFileURL(path.join(PROJECT_ROOT, "ui", "animation-import.mjs")).href);
-  const { planned, rejected } = planAnimationImports(sourcePaths, (source) => collection === "operators"
-    ? classifyOperatorAnimation(source, manifest)
-    : { id: processor.normalizeAssetId(request.assetId || "imported_asset"), characterName: request.displayName || request.assetId || "imported_asset", skinName: "默认", ...animationImportName(source) });
-  if (!planned.length) throw new Error(rejected.join("；"));
-  for (const item of planned) {
-    item.existing = Boolean(entities[item.id]?.animations?.[item.key]);
-    item.randomIdle = collection === "operators" && isRandomOperatorAnimation(item.key);
+}
+ipcMain.handle("lcb:process-assets", async (_event, request = {}) => {
+  const files = Array.isArray(request.files) ? request.files : [];
+  if (files.length > 1000) throw new Error("单次最多处理 1000 个文件，请分成几批导入。");
+  if (!files.length) throw new Error("未选择素材文件。");
+  const rawPaths = files.map((file) => path.resolve(String(file)));
+  if (rawPaths.some((file) => !selectedAssetPaths.has(file))) throw new Error("素材列表已过期，请重新通过文件选择器选择。");
+  if (rawPaths.some((file) => !fs.existsSync(file))) throw new Error("所选素材已移动或删除，请重新选择。");
+  return importAssetPathsIntoStore(rawPaths, request);
+});
+ipcMain.handle("lcb:fetch-and-import-operators", async (event, request = {}) => {
+  const query = String(request.query || "").trim();
+  if (!query) throw new Error("请输入至少一个干员名称。");
+  const { parseOperatorQueryList, fetchAndPackOperators } =
+    await import(pathToFileURL(path.join(PROJECT_ROOT, "desktop", "operator-fetcher.mjs")).href);
+  const entries = parseOperatorQueryList(query, null);
+  if (!entries.length) throw new Error("未能识别出有效的干员名称。");
+  if (entries.length > 20) throw new Error("单次在线抓取最多支持 20 名干员，请分批操作。");
+
+  const packDir = ensureOperatorPackDir();
+  const cacheDir = path.join(app.getPath("userData"), "operator-fetcher");
+  const ffmpegPath = bundledFfmpegPath();
+  const radius = Math.max(1, Math.min(16, Number(request.radius) || 10));
+
+  const sendProgress = (payload) => {
+    try {
+      if (!event.sender.isDestroyed()) event.sender.send("lcb:operator-fetch-progress", payload);
+    } catch { /* Ignore closed sender */ }
+  };
+
+  const { outDir, results } = await fetchAndPackOperators({
+    BrowserWindow,
+    projectRoot: PROJECT_ROOT,
+    ffmpegPath,
+    cacheDir,
+    outDir: packDir,
+    entries,
+    force: Boolean(request.force),
+    radius,
+    onProgress: sendProgress,
+  });
+
+  const zipPaths = results
+    .filter((item) => (item.status === "created" || item.status === "reused") && item.zipPath)
+    .map((item) => item.zipPath);
+
+  let importSummary = {
+    importedIds: [],
+    added: 0,
+    replaced: 0,
+    fastImported: 0,
+    manifestUpdated: false,
+  };
+  if (zipPaths.length) {
+    sendProgress({ stage: "importing", message: `正在导入 ${zipPaths.length} 个角色素材包至游戏…` });
+    importSummary = await importAssetPathsIntoStore(zipPaths, {
+      mode: "import",
+      collection: "operators",
+      radius,
+    });
   }
-  const outputs = await store.commit(collection, planned, (source, target) =>
-    processor.processAsset(source, target, { profile: "sprite-import", radius: request.radius }));
-  return { mode, outputs, importedId: planned[0].id, importedIds: [...new Set(planned.map((item) => item.id))], classified: planned.map(({ id, characterName, skinName, key }) => ({ id, characterName, skinName, key })), rejected, replaced: planned.filter((item) => item.existing).length, added: planned.filter((item) => !item.existing).length, manifestUpdated: true };
+
+  return {
+    packDir: outDir,
+    fetchResults: results,
+    failed: results.filter((item) => item.status === "failed"),
+    ...importSummary,
+  };
+});
+ipcMain.handle("lcb:delete-imported-asset", async (_event, request = {}) => {
+  const collection = request.collection === "hunters" ? "enemies" : "operators";
+  const id = String(request.id || "").trim();
+  if (!id) throw new Error("缺少需要删除的角色编号。");
+  return assetsForUser().remove(collection, id);
 });
 
 function startLocalServer() {
@@ -535,6 +780,15 @@ function startLocalServer() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
 }
 
+let mainWindow = null;
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
+}
+
 async function createWindow() {
   const port = await startLocalServer();
   const window = new BrowserWindow({
@@ -542,6 +796,9 @@ async function createWindow() {
     icon: path.join(PROJECT_ROOT, "assets", "ui", "lcb-icon.png"),
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, "preload.cjs") },
   });
+  mainWindow = window;
+  window.once("ready-to-show", () => showMainWindow());
+  window.on("closed", () => { if (mainWindow === window) mainWindow = null; });
   const contents = window.webContents;
   contents.setWindowOpenHandler(({ url }) => {
     if (url === FEEDBACK_FORM_URL) {
@@ -560,8 +817,136 @@ async function createWindow() {
   // alive before monitoring begins made an idle application retain the full
   // model/runtime allocation even when recognition was never used.
   await window.loadURL(`http://127.0.0.1:${port}/`);
+  showMainWindow();
 }
 
-app.whenReady().then(createWindow);
-app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-app.on("before-quit", () => { bilibiliAbortController?.abort(); stopOrbMatcher("Application closing"); stopOcrProcess("Application closing"); if (server) server.close(); });
+function installApplicationMenu() {
+  const template = [
+    { role: "fileMenu" },
+    {
+      label: "Edit",
+      submenu: [
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" }
+      ]
+    },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "forceReload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" }
+      ]
+    },
+    { role: "windowMenu" }
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function parseFetchCliArgs(argv) {
+  const opts = { outDir: null, listFile: null, names: [], force: false, fps: 30, size: 384, radius: 10 };
+  const idx = argv.indexOf("--fetch-operators");
+  const args = idx >= 0 ? argv.slice(idx + 1) : [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--out" && args[i + 1]) opts.outDir = args[++i];
+    else if (arg === "--list" && args[i + 1]) opts.listFile = args[++i];
+    else if (arg === "--fps" && args[i + 1]) opts.fps = Math.max(15, Math.min(60, Number(args[++i]) || 30));
+    else if (arg === "--size" && args[i + 1]) opts.size = Math.max(192, Math.min(768, Number(args[++i]) || 384));
+    else if (arg === "--radius" && args[i + 1]) opts.radius = Math.max(1, Math.min(16, Number(args[++i]) || 10));
+    else if (arg === "--force" || arg === "-f") opts.force = true;
+    else if (!arg.startsWith("-")) opts.names.push(arg);
+  }
+  return opts;
+}
+
+async function runPortableFetchCli(argv) {
+  const opts = parseFetchCliArgs(argv);
+  try {
+    const { parseOperatorQueryList, fetchAndPackOperators } =
+      await import(pathToFileURL(path.join(PROJECT_ROOT, "desktop", "operator-fetcher.mjs")).href);
+    const entries = parseOperatorQueryList(opts.names, opts.listFile);
+    if (!entries.length) {
+      process.stdout.write("[提示] 未输入或解析到任何干员名称。\n");
+      app.exit(1);
+      return;
+    }
+    const outDir = opts.outDir ? path.resolve(opts.outDir) : ensureOperatorPackDir();
+    const cacheDir = path.join(app.getPath("userData"), "operator-fetcher");
+    const ffmpegPath = bundledFfmpegPath();
+    process.stdout.write(`输出目录: ${outDir}\n共 ${entries.length} 个待处理干员\n`);
+
+    const { results } = await fetchAndPackOperators({
+      BrowserWindow,
+      projectRoot: PROJECT_ROOT,
+      ffmpegPath,
+      cacheDir,
+      outDir,
+      entries,
+      force: opts.force,
+      fps: opts.fps,
+      size: opts.size,
+      radius: opts.radius,
+      onProgress: (ev) => {
+        if (ev?.message) process.stdout.write(`${ev.message}\n`);
+      },
+    });
+
+    const created = results.filter((r) => r.status === "created");
+    const reused = results.filter((r) => r.status === "reused");
+    const failed = results.filter((r) => r.status === "failed");
+    process.stdout.write("\n==================================================\n");
+    process.stdout.write(`新增打包: ${created.length} 个 | 已存在跳过: ${reused.length} 个 | 失败: ${failed.length} 个\n`);
+    if (created.length) process.stdout.write(`新增文件: ${created.map((r) => r.zipName).join(", ")}\n`);
+    if (failed.length) {
+      for (const f of failed) process.stdout.write(`[失败详情] ${f.characterName}: ${f.error}\n`);
+    }
+    app.exit(failed.length ? 1 : 0);
+  } catch (err) {
+    process.stderr.write(`[致命错误] ${err?.message || err}\n`);
+    app.exit(1);
+  }
+}
+
+const isFetchCliMode = process.argv.includes("--fetch-operators");
+let cliSessionDir = null;
+if (isFetchCliMode) {
+  cliSessionDir = fs.mkdtempSync(path.join(os.tmpdir(), "lcb-cli-session-"));
+  app.setPath("sessionData", cliSessionDir);
+  app.commandLine.appendSwitch("log-level", "3");
+  app.on("window-all-closed", () => {});
+  app.whenReady().then(() => runPortableFetchCli(process.argv));
+} else {
+  const gotSingleInstanceLock = app.requestSingleInstanceLock();
+  if (!gotSingleInstanceLock) {
+    app.quit();
+  } else {
+    app.on("second-instance", () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        showMainWindow();
+      } else if (app.isReady()) {
+        createWindow();
+      }
+    });
+    app.whenReady().then(() => {
+      installApplicationMenu();
+      return createWindow();
+    });
+  }
+  app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+}
+app.on("before-quit", () => {
+  bilibiliAbortController?.abort();
+  stopOrbMatcher("Application closing");
+  stopOcrProcess("Application closing");
+  if (server) server.close();
+  if (cliSessionDir) fs.rmSync(cliSessionDir, { recursive: true, force: true });
+});

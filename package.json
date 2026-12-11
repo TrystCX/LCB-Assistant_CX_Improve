@@ -58,6 +58,8 @@
       "desktop/**/*",
       "tools/process-asset-outline.mjs",
       "tools/outline-distance.mjs",
+      "tools/operator-packager/zip-util.mjs",
+      "tools/operator-packager/vendor/spine-webgl.js",
       "!desktop/bin/**/*",
       "package.json"
     ],

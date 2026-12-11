@@ -23,9 +23,9 @@ addAsset("effects/node-freeze/animation.json");
 for (const entry of fs.readdirSync(path.join(root, "assets/recognition/parts"))) {
   if (/^rogue_6_scrap_M_\d{2}\.png$/.test(entry)) addAsset(`recognition/parts/${entry}`);
 }
-for (const name of ["app.js", "index.html", "styles.css", "ui/field-guide.css"]) {
+for (const name of ["app.js", "index.html", "styles.css", "ui/field-guide.css", "ui/rhine-theme.css"]) {
   const source = fs.readFileSync(path.join(root, name), "utf8");
-  for (const match of source.matchAll(/assets\/([A-Za-z0-9_./%-]+\.(?:png|webp|svg|ico|wav|mp3|onnx|txt))/g)) {
+  for (const match of source.matchAll(/assets\/([A-Za-z0-9_./%-]+\.(?:png|webp|svg|ico|wav|ogg|mp3|onnx|txt))/g)) {
     addAsset(match[1]);
   }
 }
@@ -39,9 +39,27 @@ const files = packageConfig.build.files.flatMap((entry) => {
   if (entry.startsWith("!assets/")) return [];
   return [entry];
 });
-files.push("map-layer-layout.mjs", "map-layer-runtime.mjs", "player-countermeasures.mjs");
+files.push(
+  "map-layer-layout.mjs",
+  "map-layer-runtime.mjs",
+  "player-countermeasures.mjs",
+  "desktop/operator-fetcher.mjs",
+  "tools/operator-packager/zip-util.mjs",
+  "tools/operator-packager/vendor/spine-webgl.js",
+  "!node_modules/**/*.map"
+);
 module.exports = {
   ...packageConfig.build,
   directories: { ...packageConfig.build.directories, output: "release-v1.0.0" },
   files,
+  async afterPack(context) {
+    const localesDir = path.join(context.appOutDir, "locales");
+    if (!fs.existsSync(localesDir)) return;
+    const keep = new Set(["zh-CN.pak", "en-US.pak"]);
+    for (const entry of fs.readdirSync(localesDir)) {
+      if (!keep.has(entry)) {
+        fs.rmSync(path.join(localesDir, entry), { force: true });
+      }
+    }
+  },
 };
