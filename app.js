@@ -9667,7 +9667,9 @@ function selectConstruction(id, announce = true, { forceAutoSpawn = false, saved
   state.sideVisible = state.sideDisplayOverride === true && Boolean(currentSideConstruction());
   state.treeholeVisible = false;
   document.querySelectorAll(".floor-tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.floor === ROMAN[state.floor - 1]));
-  state.player = playerSlot; state.hunter = floorHunter?.noHunter ? null : (state.hunterPreparation ? (state.activeHunterId === "c5" ? playerSlot : null) : (manualSpawn ? null : hunterSpawnPosition(state.activeHunterId, map)));
+  state.player = playerSlot;
+  const noHunter = Number(map.floor) === 1 || Boolean(floorHunter?.noHunter);
+  state.hunter = noHunter ? null : (state.hunterPreparation ? (state.activeHunterId === "c5" ? playerSlot : null) : (manualSpawn ? null : hunterSpawnPosition(state.activeHunterId, map)));
   state.hunterUnits = []; state.hunterMemory = freshHunterMemory(state.hunter); state.playerMoved = false; state.lastPlayerPath = []; state.playerItemUse = null; state.hunterSleepUntil = 0; state.c2PlayerSteps = 0; state.pendingHunterAdvances = 0; state.manualHunterTurn = "player"; state.hunterMoveMode = false; state.hunterMoveUnitId = "primary"; state.hunterSteps = 0; state.hoverPreviewNode = null; state.hoverPreviewPath = []; state.hoverPreviewUnits = []; state.hoverPreviewCache = null; resetHunterVisualState(); state.mapEffects = []; state.areaEffect.centerNodeId = null; state.areaSelectMode = false; state.ap = state.apMax || 8; populateConstructionPicker(); populateHunterPicker(); populateOperatorPicker(); setOperatorAnimation("relax");
   // Twisted links are session-only. Resetting the map removes both the
   // relationship and its endpoint icons; ordinary debug markers may remain.
@@ -9679,8 +9681,8 @@ function selectConstruction(id, announce = true, { forceAutoSpawn = false, saved
   if (!firstSessionLoad && rememberedFloor?.constructionId === map.id) restoreFloorSession(rememberedFloor, map);
   else if (savedFloor?.constructionId === map.id) restoreFloorSession(savedFloor, map);
   else if (floorHunter?.remembered) restoreLiveHunterSnapshot(floorHunter.remembered, map);
-  else if (state.hunterPreparation && !floorHunter?.noHunter) initializeHunterPreparationUnits(map);
-  else if (!manualSpawn && !floorHunter?.noHunter) initializeHunterUnits(map);
+  else if (state.hunterPreparation && !noHunter) initializeHunterPreparationUnits(map);
+  else if (!manualSpawn && !noHunter) initializeHunterUnits(map);
   if (state.hunterPreparation && state.activeHunterId === "c5" && state.hunter) state.hunter = state.player;
   refreshNodePortals(map);
   populateConstructionPicker();
@@ -12769,12 +12771,28 @@ function saveDefaultOperator(id) {
 }
 function resetMapSession() {
   if (mapActionInProgress()) return false;
-  for (const { key } of counterMaps()) delete state.countermeasures.mines[key];
-  for (const key of Object.keys(state.countermeasures.stuns)) {
-    if (key.startsWith(`${mapLayerKey(currentConstruction())}:`) || key === counterUnitKey("ember-dog")) delete state.countermeasures.stuns[key];
+  const floorNum = Number(state.floor);
+  const layerPrefix = `${mapLayerKey(currentConstruction())}:`;
+  state.floorSessionMemory.delete(floorNum);
+  state.hunterFloorMemory.delete(floorNum);
+  state.countermeasures.instinctTarget = null;
+  for (const { key } of counterMaps()) {
+    delete state.countermeasures.mines[key];
+    delete state.countermeasures.milletFields[key];
   }
-  state.log = []; selectConstruction(state.constructionId, false);
-  addLog("会话已重置，追猎者在最远节点生成", "good");
+  for (const key of Object.keys(state.countermeasures.stuns)) {
+    if (key.startsWith(layerPrefix) || key === counterUnitKey("ember-dog")) delete state.countermeasures.stuns[key];
+  }
+  for (const store of [state.sideRuntimeByMap, state.treeholeRuntimeByMap]) {
+    if (!store) continue;
+    for (const key of Object.keys(store)) {
+      if (key.startsWith(`${floorNum}:`)) delete store[key];
+    }
+  }
+  state.log = [];
+  if (floorNum === 6) state.activeHunterId = "proto";
+  selectConstruction(state.constructionId, false);
+  addLog(floorNum === 1 ? "当前楼层已重置（第 1 层无追猎者）" : "当前楼层已重置，可重新部署或开始追猎", "good");
   return true;
 }
 function resetAllFloorSessions() {
@@ -13178,7 +13196,7 @@ function openMapContextMenu(event) {
   addAction("撤销上一步 (Ctrl+Z)", undoLastMove, busy || !state.undoStack.length);
   addAction("重做下一步 (Ctrl+Shift+Z)", redoLastMove, busy || !state.redoStack.length);
   if (state.gameMode === 1) addAction("清除当前构造的调试修改…", () => executeMapCommand("map restore", { echo: false }), busy, true);
-  addAction("重置当前会话", () => executeMapCommand("reset", { echo: false }), busy, true);
+  addAction("重置当前楼层", () => executeMapCommand("reset", { echo: false }), busy, true);
   addAction("重置全部楼层…", () => executeMapCommand("reset all", { echo: false }), busy, true);
   addAction("完整地图视图", () => executeMapCommand("view fit", { echo: false }));
   const pad = 8; const width = 248; menu.style.width = `${width}px`; menu.hidden = false;

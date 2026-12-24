@@ -36,6 +36,12 @@ function readHunterConfig({ defaultsPath, configDirectory }) {
       config.hunters.b9.description = defaults.hunters.b9.description;
       fs.writeFileSync(userPath, JSON.stringify(config, null, 2) + "\n", "utf8");
     }
+    if (typeof config.hunters.ama10?.description === "string"
+      && config.hunters.ama10.description.includes("自身周围20格")
+      && defaults.hunters?.ama10?.description) {
+      config.hunters.ama10.description = defaults.hunters.ama10.description;
+      fs.writeFileSync(userPath, JSON.stringify(config, null, 2) + "\n", "utf8");
+    }
     const refreshDescriptions = currentSchema < defaultSchema;
     const missingHunter = Object.keys(defaults.hunters || {}).some((id) => !config.hunters[id]);
     if (currentSchema < defaultSchema || missingHunter) {

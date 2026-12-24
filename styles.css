@@ -3157,13 +3157,12 @@ body:has(.map-panel.window-fullscreen) { overflow: hidden; }
   inset: 0;
   pointer-events: none;
   background: rgba(9, 10, 14, 0.52);
-  animation: pursuit-scrim-arc 4050ms ease-out forwards;
+  animation: pursuit-scrim-arc 1450ms ease-out forwards;
 }
 
 @keyframes pursuit-scrim-arc {
   0% { opacity: 0; }
-  12% { opacity: 1; }
-  84% { opacity: 1; }
+  30% { opacity: 1; }
   100% { opacity: 0.45; }
 }
 
@@ -3211,7 +3210,7 @@ body:has(.map-panel.window-fullscreen) { overflow: hidden; }
   box-shadow: 0 0 56px rgba(242, 92, 84, 0.38);
   pointer-events: auto;
   transform-origin: center;
-  animation: pursuit-impact-double-sweep 3150ms cubic-bezier(0.22, 1, 0.36, 1) 920ms both;
+  animation: pursuit-impact-sweep-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 920ms both;
 }
 
 .pursuit-impact-accent-bar {
@@ -3268,29 +3267,9 @@ body:has(.map-panel.window-fullscreen) { overflow: hidden; }
   to { transform: translate3d(680%, 0, 0) skewX(-22deg); }
 }
 
-@keyframes pursuit-impact-double-sweep {
+@keyframes pursuit-impact-sweep-in {
   0% {
     opacity: 0;
-    transform: translate3d(-108%, 0, 0);
-  }
-  10% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  70% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  81% {
-    opacity: 0;
-    transform: translate3d(108%, 0, 0);
-  }
-  81.01% {
-    opacity: 0;
-    transform: translate3d(-108%, 0, 0);
-  }
-  86% {
-    opacity: 1;
     transform: translate3d(-108%, 0, 0);
   }
   100% {

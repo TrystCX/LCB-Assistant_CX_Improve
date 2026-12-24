@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { createRequire } from "node:module";
 import { createHunter, HUNTER_DEFINITIONS } from "../hunters/index.mjs";
 import { chooseEvasionMove } from "../hunters/Ama10Hunter.mjs";
+
+const require = createRequire(import.meta.url);
+const { readHunterConfig } = require("../desktop/hunter-config.cjs");
 
 function makeGrid(rows, cols) {
   const nodes = [];
@@ -196,4 +202,57 @@ test("AMa-10 is registered in floors 3, 4, and 5 pools and has full assets", () 
   }
   assert.ok(assets.enemies.ama10);
   assert.equal(Object.keys(assets.enemies.ama10.animations).length, 8);
+});
+
+test("AMa-10 actively seeks far-away diagonal twisted passages as slingshots instead of avoiding them as dead ends", () => {
+  // 复现对角超长密道地图：左上 (1,1) ↔ 右下 (4,7)
+  // AMa-10 在 (1,3)，玩家在 (2,5)，往左 (1,2) 奔向密道口 (1,1)（2 步外）比原地兜圈更具甩开价值
+  const { nodes, edges } = makeGrid(4, 7);
+  const twistedLinks = [["r1c1", "r4c7"]];
+  const chosen = chooseEvasionMove({ nodes, edges, twistedLinks, ap: 6, memory: {} }, "r1c3", "r2c5", null);
+  assert.ok(chosen);
+  assert.equal(chosen.landing, "r1c2");
+
+  // 一旦到达 (1,2) 紧贴入口 (1,1)，立即踩入密道弹射到右下 (4,7)
+  const jump = chooseEvasionMove({ nodes, edges, twistedLinks, ap: 6, memory: {} }, "r1c2", "r2c5", "r1c3");
+  assert.ok(jump);
+  assert.equal(jump.moveTo, "r1c1");
+  assert.equal(jump.landing, "r4c7");
+});
+
+test("AMa-10 does not step onto the player's current cell and does not fear body-blocking a choke", () => {
+  // 玩家在 (1,1)，AMa-10 在 (1,3)，只有 (1,2)（阻断玩家）和 (1,4)（拉开）
+  const nodes = [
+    { id: "p", row: 1, column: 1, type: "empty" },
+    { id: "choke", row: 1, column: 2, type: "empty" },
+    { id: "ama", row: 1, column: 3, type: "empty" },
+    { id: "away", row: 1, column: 4, type: "empty" },
+  ];
+  const edges = [["p", "choke"], ["choke", "ama"], ["ama", "away"]];
+  const chosen = chooseEvasionMove({ nodes, edges, ap: 6, memory: {} }, "ama", "p", null);
+  assert.ok(chosen);
+  assert.notEqual(chosen.landing, "p");
+
+  // 紧邻玩家时也绝不主动踩入玩家当前格
+  const adjacent = chooseEvasionMove({ nodes, edges, ap: 6, memory: {} }, "choke", "p", null);
+  assert.ok(adjacent);
+  assert.equal(adjacent.landing, "ama");
+});
+
+test("readHunterConfig migrates stale AMa-10 20-cell description to 12/13-cell description", () => {
+  const tempDir = mkdtempSync(path.join(tmpdir(), "lcb-hunter-cfg-"));
+  try {
+    const defaultsPath = path.resolve("config/hunter.json");
+    const defaults = JSON.parse(readFileSync(defaultsPath, "utf8"));
+    const stale = structuredClone(defaults);
+    stale.hunters.ama10.description = "初始部署在距离玩家最近的节点，自身周围20格（含自身，城防炮范围）为信号维系区。";
+    writeFileSync(path.join(tempDir, "hunter.json"), JSON.stringify(stale, null, 2), "utf8");
+
+    const { config } = readHunterConfig({ defaultsPath, configDirectory: tempDir });
+    assert.equal(config.hunters.ama10.description, defaults.hunters.ama10.description);
+    assert.ok(config.hunters.ama10.description.includes("自身周围12格（含自身共13格）"));
+    assert.ok(!config.hunters.ama10.description.includes("20格"));
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 });
