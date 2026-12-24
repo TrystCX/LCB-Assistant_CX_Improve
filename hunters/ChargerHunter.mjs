@@ -38,4 +38,15 @@ export class ChargerHunter extends HunterBase {
   animationFor(action, { phase = 1 } = {}) {
     return phase >= 2 && ["idle", "move", "attack", "die"].includes(action) ? `${action}_2` : action;
   }
+
+  move(context = {}, attackContext = context) {
+    const budget = Math.max(0, Math.floor(context.moveBudget ?? this.movesThisTurn()));
+    if (budget <= 0 || context.skipMovement) return [];
+    const smart = this.smartPathMove(context, {
+      budget,
+      style: budget >= 3 ? "aggressive" : "balanced",
+      attackContext,
+    });
+    return smart || super.move({ ...context, moveBudget: budget });
+  }
 }

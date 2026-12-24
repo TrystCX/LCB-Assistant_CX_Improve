@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "description": "候选池严格按敌人动作下的数字文件夹划分。第一层安全；第六层固定三只猎犬 proto。",
   "disabledHunterIds": [],
   "defaultRates": {
@@ -56,7 +56,8 @@
       "fang",
       "beast",
       "corpse",
-      "lorentz"
+      "lorentz",
+      "ama10"
     ],
     "4": [
       "s",
@@ -69,7 +70,8 @@
       "b3",
       "b9",
       "c7",
-      "summoner"
+      "summoner",
+      "ama10"
     ],
     "5": [
       "a5",
@@ -81,7 +83,8 @@
       "b7",
       "black-snake",
       "death-will",
-      "terminal"
+      "terminal",
+      "ama10"
     ]
   }
 }

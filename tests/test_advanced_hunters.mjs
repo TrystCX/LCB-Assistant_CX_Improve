@@ -415,9 +415,15 @@ test("C-2, A-2 second king, and A-6 use the normalized replacement animation set
 
 test("C-2 may cross its old trail; the player restriction is handled by the app", () => {
   const hunter = createHunter("c2", "a");
+  // 等距且 d 未封印时优先走 d 以扩大封印覆盖面
   const commands = hunter.move(context("a", { memory: { visitedNodes: ["b"] } }));
-  assert.equal(commands[0]?.to, "b");
+  assert.equal(commands[0]?.to, "d");
   assert.equal(commands[0]?.avoidVisited, undefined);
+  // 若 b 是唯一近路（移除 a-d 边），依然正常跨过已封印的旧轨迹 b
+  const onlyViaVisited = edges.filter(([from, to]) => !(from === "a" && to === "d"));
+  const forcedCommands = hunter.move(context("a", { edges: onlyViaVisited, memory: { visitedNodes: ["b"] } }));
+  assert.equal(forcedCommands[0]?.to, "b");
+  assert.equal(forcedCommands[0]?.avoidVisited, undefined);
 });
 
 test("path hunters treat a twisted passage as an immediate paired endpoint", () => {
@@ -980,8 +986,14 @@ test("B-4 has no surrounding attack ring and only requests a challenge on same-n
 
 test("B-4 moves four path steps unless it reaches the player or awaits a challenge result", () => {
   const hunter = createHunter("b4", "a");
-  const moved = hunter.move(context("a", { player: "e", turn: 1, path: ["a", "b", "c", "f"] }));
+  // player "e" 距 "a" 仅 2 步，直接抓到玩家截停（不绕远也不无谓走满 4 步）
+  const caughtShort = hunter.move(context("a", { player: "e", turn: 1 }));
+  assert.equal(caughtShort.filter((command) => command.type === "move").length, 2);
+  assert.equal(caughtShort.at(-1)?.to, "e");
+  // player "f" 距 "a" 3 步，走 3 步抓到玩家截停
+  const moved = hunter.move(context("a", { player: "f", turn: 1 }));
   assert.equal(moved.filter((command) => command.type === "move").length, 3);
+  assert.equal(moved.at(-1)?.to, "f");
   assert.equal(hunter.move(context("a", { player: "a", turn: 1 } )).length, 0);
   assert.equal(hunter.attack(context("a", { player: "b" })).length, 0, "adjacent cells alone do not trigger a catch");
   assert.deepEqual(hunter.move(context("a", { memory: { b4ChallengePending: true } })), []);

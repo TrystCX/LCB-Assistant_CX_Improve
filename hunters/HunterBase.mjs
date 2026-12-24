@@ -1,3 +1,5 @@
+import { buildTacticalMap, choosePursuitPlan, hasGraphContext, isLuredContext } from "./tactical-ai.mjs";
+
 /**
  * 追猎者基础模板。
  * 规则类接收完整回合上下文，并返回声明式 move/attack 指令；应用层负责执行指令。
@@ -62,6 +64,41 @@ export class HunterBase {
 
   animationFor(action) {
     return action;
+  }
+
+  smartPathMove(context = {}, options = {}) {
+    if (context.skipMovement) return [];
+    const {
+      startId = Object.prototype.hasOwnProperty.call(context, "hunter") ? context.hunter : this.position,
+      budget = Math.max(0, Math.floor(context.moveBudget ?? this.movesThisTurn())),
+      unitId = "primary",
+      style = "balanced",
+      attackContext = context,
+      attackChecker,
+      threatZoneFn,
+      extraBlockedFn,
+      extraBonusFn,
+      stopOnAttack = true,
+    } = options;
+    if (budget <= 0 || !startId || !hasGraphContext(context)) return null;
+    if (isLuredContext(context, attackContext) || (context.movementMode || "path") !== "path") return null;
+    const tmap = buildTacticalMap(context);
+    if (!tmap.byId.has(startId) || !context.player || !tmap.byId.has(context.player)) return null;
+    const lastNodeId = options.lastNodeId ?? context.memory?.aiLastNodes?.[unitId] ?? null;
+    const plan = choosePursuitPlan(tmap, context, {
+      startId,
+      playerId: context.player,
+      budget,
+      unitId,
+      lastNodeId,
+      style,
+      attackChecker,
+      threatZoneFn,
+      extraBlockedFn,
+      extraBonusFn,
+      stopOnAttack,
+    });
+    return plan?.commands || null;
   }
 
   move(context = {}) {

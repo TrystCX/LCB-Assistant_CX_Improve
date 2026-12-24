@@ -27,10 +27,13 @@ export class JetHunter extends HunterBase {
     return action;
   }
 
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     const turn = Number(context.turn || this.steps);
     const useJetpack = turn > 0 && turn % 3 === 0;
-    if (!useJetpack) return super.move({ ...context, moveBudget: 1 });
+    if (!useJetpack) {
+      const smart = this.smartPathMove(context, { budget: 1, style: "balanced", attackContext });
+      return smart || super.move({ ...context, moveBudget: 1 });
+    }
     const nodes = Array.isArray(context.nodes) ? context.nodes : [];
     const candidates = nodes.filter((node) => node?.id && node.id !== this.position && node.disabled !== true && node.blocked !== true);
     if (!candidates.length) return [];

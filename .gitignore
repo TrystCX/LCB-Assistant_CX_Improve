@@ -53,3 +53,4 @@ desktop/bin/.build/
 # Local editor logs and runtime fetcher cache
 /Typora_Hook_Log.txt
 /tools/operator-packager/char-id-cache.json
+/AGENTS.md

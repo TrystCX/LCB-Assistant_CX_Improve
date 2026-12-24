@@ -45,10 +45,15 @@ test("season 343 floor pools only draw from their numbered source floor", () => 
         assert.ok(["2", "3", "4", "5"].includes(String(floor)), "Kreison may appear on floors 2-5");
         continue;
       }
+      if (id === "ama10") {
+        assert.ok(["3", "4", "5"].includes(String(floor)), "AMa-10 may appear on floors 3-5");
+        continue;
+      }
       assert.equal(floorByHunter.get(id), String(floor), `${id} must only appear in source folder ${floor}`);
     }
     const expected = [...floorByHunter].filter(([, sourceFloor]) => sourceFloor === String(floor)).map(([id]) => id);
     expected.push("b5");
+    if (floor >= 3 && floor <= 5) expected.push("ama10");
     expected.sort();
     assert.deepEqual([...pool].sort(), expected, `floor ${floor} pool must include every and only its numbered-folder hunters`);
     for (let i = 0; i < 20; i += 1) {

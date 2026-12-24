@@ -5,8 +5,9 @@ import { DiceHunter } from "./DiceHunter.mjs";
 import { JetHunter } from "./JetHunter.mjs";
 import { ADVANCED_HUNTER_CLASSES } from "./AdvancedHunters.mjs?v=20261207-a4-square-surround";
 import { ROSTER_HUNTER_CLASSES } from "./RosterHunter.mjs?v=20261206-summoner-opening";
+import { Ama10Hunter } from "./Ama10Hunter.mjs";
 
-export const HUNTER_CLASSES = [ProtoHunter, ChargerHunter, KnightHunter, DiceHunter, JetHunter, ...ADVANCED_HUNTER_CLASSES, ...ROSTER_HUNTER_CLASSES];
+export const HUNTER_CLASSES = [ProtoHunter, ChargerHunter, KnightHunter, DiceHunter, JetHunter, ...ADVANCED_HUNTER_CLASSES, ...ROSTER_HUNTER_CLASSES, Ama10Hunter];
 export const PENDING_NAME_CODES = Object.freeze(new Set([
   // Names are supplied by the season roster; keep this empty so configured
   // entries are eligible for floor draws immediately.

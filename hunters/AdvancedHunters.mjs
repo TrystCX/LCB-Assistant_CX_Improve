@@ -2,9 +2,22 @@ import { HunterBase } from "./HunterBase.mjs";
 import { floorLockColumn, gridRangeNodes } from "./grid-ranges.mjs";
 import { artifactMoveCandidates, artifactMovePlan, MOVEMENT_ARTIFACTS } from "./artifact-movement.mjs";
 import { extendFirewallTrail } from "./firewall.mjs";
-import { diagonalArtilleryNodes } from "./thread-control.mjs";
+import { diagonalArtilleryNodes, movementHasDirectionComponent, requiredThreadDirection } from "./thread-control.mjs";
 import { cressonFlowerbedCommand } from "../effects/flowerbed.mjs";
 import { mapGridCells } from "../map-layer-layout.mjs";
+import {
+  TACTICAL_INFINITY,
+  buildTacticalMap,
+  chooseCoordinatedMoves,
+  choosePursuitPlan,
+  chooseSpecialMobilityMove,
+  computeGatekeepingScore,
+  hasGraphContext,
+  isLuredContext,
+  playerOneStepTargets,
+  playerStepDistancesFrom,
+  predictPlayerIntent,
+} from "./tactical-ai.mjs";
 
 /*
  * The original prototype only needed one shortest-path hunter.  The real
@@ -384,10 +397,24 @@ export class C2Hunter extends AdvancedHunter {
   get code() { return "C-2"; }
   get name() { return "“寒灾”"; }
   get description() { return "每回合沿路线移动1格；封印经过的地块，玩家进入被封印的地块时视为被追猎"; }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
+    if (context.skipMovement) return [];
+    const memory = this.memory(context);
+    const existingVisited = new Set(Array.isArray(memory.visitedNodes) ? memory.visitedNodes : []);
     // The trail is evaluated when the player arrives. The hunter can still
     // use previous trail nodes while pursuing the player.
-    return pathCommands(context, this.position, context.player, 1);
+    const smart = this.smartPathMove(context, {
+      budget: 1,
+      style: "gatekeeper",
+      attackContext,
+      baseBlockedSet: existingVisited,
+      extraBlockedFn: (plan) => {
+        const nextBlocked = new Set(existingVisited);
+        for (const id of plan.visited || []) nextBlocked.add(id);
+        return nextBlocked;
+      },
+    });
+    return smart || pathCommands(context, this.position, context.player, 1);
   }
 }
 
@@ -407,7 +434,7 @@ export class C3Hunter extends AdvancedHunter {
       || this.position;
     return [spawnCommand("c3-second", "c3", partnerPosition, { role: "partner" })];
   }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     const memory = this.memory(context); const commands = [];
     const partner = (context.units || []).find((unit) => unit.unitId === "c3-second" && unit.alive !== false);
     let partnerPosition = partner?.position;
@@ -437,7 +464,25 @@ export class C3Hunter extends AdvancedHunter {
     if (memory.enraged) {
       const survivor = memory.enragedUnit;
       const position = survivor === "primary" ? this.position : partnerPosition;
-      return [...commands, ...pathCommands(context, position, context.player, 4, survivor)];
+      const smart = this.smartPathMove(context, {
+        startId: position,
+        unitId: survivor,
+        budget: 4,
+        style: "aggressive",
+        attackContext,
+      });
+      return [...commands, ...(smart || pathCommands(context, position, context.player, 4, survivor))];
+    }
+    const lured = isLuredContext(context, attackContext);
+    if (!context.skipMovement && !lured && hasGraphContext(context) && partner && partnerPosition) {
+      const tmap = buildTacticalMap(context);
+      if (tmap.byId.has(this.position) && tmap.byId.has(partnerPosition) && tmap.byId.has(context.player)) {
+        const coordinated = chooseCoordinatedMoves(tmap, context, [
+          { unitId: "primary", position: this.position, budget: 1, lastNodeId: memory.aiLastNodes?.primary || null },
+          { unitId: "c3-second", position: partnerPosition, budget: 1, lastNodeId: memory.aiLastNodes?.["c3-second"] || null },
+        ]);
+        if (coordinated.length) return [...commands, ...coordinated];
+      }
     }
     commands.push(...pathCommands(context, this.position, context.player, 1));
     if (partner) commands.push(...pathCommands(context, partner.position, context.player, 1, "c3-second"));
@@ -451,11 +496,12 @@ export class C4Hunter extends AdvancedHunter {
   get name() { return "“三头犬”"; }
   get description() { return "每回合沿路线移动3格；追上玩家后若玩家选择丢弃一件背包物品则不进入追猎并原地沉睡3回合"; }
   movesThisTurn() { return 3; }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     const memory = this.memory(context); const position = Object.prototype.hasOwnProperty.call(context, "hunter") ? context.hunter : this.position;
     if (position !== context.player && memory.itemDemandPending) memory.itemDemandPending = false;
     if (position === context.player || Number(memory.sleepUntil || 0) >= Number(context.turn || 0)) return [];
-    return super.move(context);
+    const smart = this.smartPathMove(context, { startId: position, budget: 3, style: "aggressive", attackContext });
+    return smart || super.move(context);
   }
   attack(context = {}) {
     const memory = this.memory(context);
@@ -483,7 +529,28 @@ export class C5Hunter extends AdvancedHunter {
     if (isC5Terminal(context, nodeById(context, context.player))) memory.c5PlayerReachedTerminal = true;
     if (isC5Terminal(context, nodeById(context, this.position))) memory.c5JestonReachedTerminal = true;
     if (memory.c5PlayerReachedTerminal || memory.c5JestonReachedTerminal) return [];
-    const final = nearestC5Terminal(context, this.position);
+    const terminals = nodesOf(context).filter((node) => isC5Terminal(context, node));
+    let final = null;
+    if (terminals.length && hasGraphContext(context)) {
+      const tmap = buildTacticalMap(context);
+      const jestonDist = tmap.distancesFrom(this.position);
+      const playerDist = context.player && tmap.byId.has(context.player)
+        ? playerStepDistancesFrom(tmap, context.player, { respectFirewall: true, maxSteps: 20 })
+        : new Map();
+      const ranked = terminals
+        .map((node) => {
+          const dj = jestonDist.get(node.id) ?? TACTICAL_INFINITY;
+          const dp = playerDist.get(node.id) ?? TACTICAL_INFINITY;
+          const lead = dp - dj; // 正数表示杰斯顿领先玩家到达
+          return { node, dj, dp, lead, winning: dj < dp };
+        })
+        .filter((item) => item.dj < TACTICAL_INFINITY)
+        .sort((a, b) => (a.winning === b.winning ? 0 : (a.winning ? -1 : 1))
+          || (a.winning ? (a.dj - b.dj || b.lead - a.lead) : (b.lead - a.lead || a.dj - b.dj))
+          || String(a.node.id).localeCompare(String(b.node.id)));
+      final = ranked[0]?.node || null;
+    }
+    if (!final) final = nearestC5Terminal(context, this.position);
     const commands = final ? pathCommands(context, this.position, final.id, 1) : [];
     for (const command of commands) {
       if (command.type === "move" && isC5Terminal(context, nodeById(context, command.to))) {
@@ -501,7 +568,7 @@ export class C6Hunter extends AdvancedHunter {
   get code() { return "C-6"; }
   get name() { return "“变形者集群”"; }
   get description() { return "每回合沿路线移动1格；第4回合开始时变为一个随机的其他追猎者"; }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     const memory = this.memory(context);
     if (this.steps >= 4 && !memory.transformed) {
       const pool = context.bossPool || ["a5", "a6", "a7", "a8", "a10", "b6", "b7"];
@@ -515,7 +582,8 @@ export class C6Hunter extends AdvancedHunter {
         reason: "C-6 第四回合变形"
       }];
     }
-    return pathCommands(context, this.position, context.player, 1);
+    const smart = this.smartPathMove(context, { budget: 1, style: "balanced", attackContext });
+    return smart || pathCommands(context, this.position, context.player, 1);
   }
 }
 
@@ -591,8 +659,27 @@ export class C8Hunter extends AdvancedHunter {
       transitionTiming: "after-move",
     };
   }
-  move(context = {}) {
-    if (this.steps % 2 === 1) return super.move({ ...context, moveBudget: 1 });
+  move(context = {}, attackContext = context) {
+    if (this.steps % 2 === 1) {
+      const smart = this.smartPathMove(context, { budget: 1, style: "balanced", attackContext });
+      return smart || super.move({ ...context, moveBudget: 1 });
+    }
+    if (!context.skipMovement && !isLuredContext(context, attackContext) && hasGraphContext(context)) {
+      const tmap = buildTacticalMap(context);
+      const startId = this.position ?? context.hunter;
+      if (startId && tmap.byId.has(startId) && context.player && tmap.byId.has(context.player)) {
+        const targetId = chooseSpecialMobilityMove(tmap, context, {
+          startId,
+          playerId: context.player,
+          candidateGenerator: (fromId) => adjacent8(context, fromId).map((n) => n.id),
+          lastNodeId: context.memory?.aiLastNodes?.primary || null,
+          maxSearchHops: 8,
+        });
+        if (targetId) {
+          return [{ type: "move", unitId: "primary", from: startId, to: targetId, mode: "flight", ignorePath: true, range: 1, directions: 8, consumeMove: true }];
+        }
+      }
+    }
     return flightMove(context, this.position);
   }
 }
@@ -602,7 +689,8 @@ export class B3Hunter extends AdvancedHunter {
   get code() { return "B-3"; }
   get name() { return "“皇帝的利刃”，追猎者"; }
   get description() { return "每回合沿路线移动1格<br />每第3回合随机选择一个地块并在其周围12格覆盖“国度”，玩家处于国度地块内时无法使用加工品进行移动，且皇帝的利刃改为移动6格。"; }
-  move(context = {}, { player } = context) {
+  move(context = {}, attackContext = context) {
+    const player = attackContext?.player ?? context.player;
     const memory = this.memory(context); const kingdom = new Set(memory.kingdomNodes || []);
     const turn = Number(context.turn || this.steps || 0);
     const commands = [];
@@ -627,24 +715,43 @@ export class B3Hunter extends AdvancedHunter {
       : movementBudget;
     const budget = Math.max(0, configuredBudget
       - Math.max(0, Math.floor(Number(context.restingPortalCosts?.primary || 0))));
-    const path = pathBetween(context, this.position, context.player);
-    let index = 0; let moves = 0;
-    while (index < path.length - 1 && moves < budget) {
-      const from = path[index]; const to = path[index + 1];
-      if (isTwistedPair(context, from, to)) {
-        // If the turn starts on the endpoint, choosing to transfer spends one
-        // movement. A transfer immediately following a paid step onto the
-        // endpoint is automatic and remains part of that same step.
-        if (index === 0 && moves === 0) {
-          commands.push({ type: "move", from, to, mode: "portal", consumeMove: true });
-          moves += 1;
+    const smart = !context.skipMovement && budget > 0
+      ? this.smartPathMove(context, {
+        budget,
+        style: kingdom.has(player) ? "aggressive" : "gatekeeper",
+        attackContext,
+        extraBonusFn: (plan, tmap, intent) => {
+          if (!kingdom.size) return 0;
+          // 优先把玩家压制在国度圈内（禁止加工品逃生）
+          let bonus = kingdom.has(player) ? 80 : 0;
+          if (!kingdom.has(plan.landing) && kingdom.has(player)) bonus -= 40;
+          if (intent.priorityExitNodes.some((e) => !kingdom.has(e.id) && tmap.dist(plan.landing, e.id) <= 1)) bonus += 90;
+          return bonus;
+        },
+      })
+      : null;
+    if (smart) {
+      commands.push(...smart);
+    } else {
+      const path = pathBetween(context, this.position, context.player);
+      let index = 0; let moves = 0;
+      while (index < path.length - 1 && moves < budget) {
+        const from = path[index]; const to = path[index + 1];
+        if (isTwistedPair(context, from, to)) {
+          // If the turn starts on the endpoint, choosing to transfer spends one
+          // movement. A transfer immediately following a paid step onto the
+          // endpoint is automatic and remains part of that same step.
+          if (index === 0 && moves === 0) {
+            commands.push({ type: "move", from, to, mode: "portal", consumeMove: true });
+            moves += 1;
+          }
+          index += 1;
+          continue;
         }
+        commands.push({ type: "move", from, to, mode: "path", consumeMove: true });
+        moves += 1;
         index += 1;
-        continue;
       }
-      commands.push({ type: "move", from, to, mode: "path", consumeMove: true });
-      moves += 1;
-      index += 1;
     }
     memory.kingdomNodes = [...kingdom];
     if (kingdom.size) commands.unshift({ type: "effect", effect: "kingdom", nodeIds: [...kingdom], centerNodeId: memory.kingdomCenter, castKingdom, itemMovement: "foot-only-inside", persistent: true });
@@ -674,9 +781,10 @@ export class B4Hunter extends AdvancedHunter {
     memory.b4ChallengePending = true;
     return [{ type: "effect", effect: "b4-challenge-demand", target: context.player, ...(facing === null ? {} : { facing }) }];
   }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     if ((context.hunter || this.position) === context.player || memoryOf(context).b4ChallengePending) return [];
-    return super.move(context);
+    const smart = this.smartPathMove(context, { budget: 4, style: "aggressive", attackContext });
+    return smart || super.move(context);
   }
 }
 
@@ -750,10 +858,27 @@ export class B6Hunter extends AdvancedHunter {
       { type: "effect", effect: "b6-peace", turns: 2, until: memory.peaceUntil },
     ];
   }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     const memory = this.memory(context); const commands = [];
     const turn = Number(context.turn ?? this.steps);
-    if (memory.enraged) return pathCommands(context, this.position, context.player, 1);
+    if (memory.enraged) {
+      const smart = this.smartPathMove(context, {
+        budget: 1,
+        style: "aggressive",
+        attackContext,
+        attackChecker: (landingId, playerId, tmap) => {
+          const effLanding = tmap.effectiveId(landingId);
+          const effPlayer = tmap.effectiveId(playerId);
+          const rangeIds = fixedTwentyNodeRange(context, effLanding).map((n) => n.id);
+          return rangeIds.includes(playerId) || rangeIds.includes(effPlayer);
+        },
+        threatZoneFn: (landingId, tmap) => {
+          const effLanding = tmap.effectiveId(landingId);
+          return new Set(fixedTwentyNodeRange(context, effLanding).map((n) => n.id));
+        },
+      });
+      return smart || pathCommands(context, this.position, context.player, 1);
+    }
     if (memory.summonNode || memory.peaceUntil != null) memory.b6Initialized = true;
     if (!memory.b6Initialized && !memory.summonNode) commands.push(...this.initialCommands(context, Math.max(0, turn - 1)));
     const peaceActive = memory.peaceUntil != null && Number(memory.peaceUntil) >= turn;
@@ -798,15 +923,103 @@ export class B7Hunter extends AdvancedHunter {
   }
 }
 
+export function chooseTongueMovePlan(context = {}, fromId = null, targetId = null) {
+  if (!fromId || !targetId || !hasGraphContext(context)) return pathBetween(context, fromId, targetId);
+  const tmap = buildTacticalMap(context);
+  if (!tmap.byId.has(fromId) || !tmap.byId.has(targetId)) return pathBetween(context, fromId, targetId);
+  if (fromId === targetId) return [fromId];
+  const actions = tmap.stepNeighbors(fromId);
+  if (!actions.length) return pathBetween(context, fromId, targetId);
+
+  const intent = predictPlayerIntent(tmap, context, { playerId: targetId });
+  const playerReach = playerOneStepTargets(tmap, targetId, { respectFirewall: true });
+  const nonExitPlayerReach = playerReach.filter((id) => !tmap.isExit(id));
+  const playerOnExit = tmap.isExit(targetId);
+
+  let bestAction = null;
+  let bestScore = -Infinity;
+
+  for (const action of actions) {
+    const landing = action.landing;
+    const isDirectKill = landing === targetId || tmap.effectiveId(landing) === tmap.effectiveId(targetId);
+    const reqDir = requiredThreadDirection(tmap.nodes, [fromId, action.moveTo]);
+    let legalMoves = playerReach;
+    let legalNonExitMoves = nonExitPlayerReach;
+    if (reqDir) {
+      legalMoves = playerReach.filter((nextId) => movementHasDirectionComponent(tmap.nodes, targetId, nextId, reqDir));
+      legalNonExitMoves = legalMoves.filter((id) => !tmap.isExit(id));
+    }
+
+    // 逼玩家零合法非致命反方向步（直接违规触发追猎）给最高绝杀分
+    const safeLegal = legalNonExitMoves.filter((id) => id !== landing && tmap.effectiveId(id) !== tmap.effectiveId(landing));
+    let trapScore = 0;
+    if (isDirectKill) {
+      trapScore = playerOnExit ? 18000 : 100000;
+    } else if (reqDir && playerReach.length > 0 && legalMoves.length === 0) {
+      trapScore = 75000;
+    } else if (reqDir && safeLegal.length === 0 && legalMoves.every((id) => !tmap.isExit(id))) {
+      trapScore = 60000;
+    } else if (reqDir) {
+      trapScore = Math.max(0, 6 - safeLegal.length) * 140;
+      // 评估被迫移动方向对玩家去出口 / 高价值点的阻断程度
+      for (const safeId of safeLegal) {
+        const info = tmap.meta.get(safeId);
+        if (info?.isCombat) trapScore -= 85 * intent.farmDesire;
+        if (tmap.effectiveDegree(safeId) <= 1) trapScore += 180;
+      }
+      if (safeLegal.length > 0 && !legalMoves.some((id) => tmap.isExit(id)) && intent.exitUrgency >= 0.45) {
+        trapScore += 320 * intent.exitUrgency;
+      }
+    }
+
+    const d = tmap.dist(landing, targetId);
+    const gateScore = computeGatekeepingScore(tmap, intent, targetId, new Set([landing])) * 0.8;
+    const score = trapScore - (d >= TACTICAL_INFINITY ? 20 : d) * 140 + gateScore;
+
+    if (score > bestScore || (score === bestScore && String(action.moveTo).localeCompare(String(bestAction?.moveTo ?? "")) < 0)) {
+      bestScore = score;
+      bestAction = action;
+    }
+  }
+
+  if (!bestAction) return pathBetween(context, fromId, targetId);
+  const rest = pathBetween(context, bestAction.landing, targetId);
+  if (bestAction.mode === "portal") {
+    return rest.length >= 1 ? [fromId, ...rest] : [fromId, bestAction.moveTo];
+  }
+  const hasAutoTeleport = bestAction.moveTo !== bestAction.landing;
+  if (hasAutoTeleport) {
+    return rest.length >= 1 ? [fromId, bestAction.moveTo, ...rest] : [fromId, bestAction.moveTo, bestAction.landing];
+  }
+  return rest.length >= 1 ? [fromId, ...rest] : [fromId, bestAction.moveTo];
+}
+
 export class B9Hunter extends AdvancedHunter {
   get id() { return "b9"; }
   get code() { return "B-9"; }
   get name() { return "“剧团喉舌”"; }
   get description() { return "每回合沿路线移动1格。玩家位移须包含与喉舌预告的下一步相反的分量，斜向也可，否则触发追猎。原地行动时喉舌多走1步。本能的召唤生效时，喉舌改追诱饵，丝线限制暂停。"; }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     if (context.skipMovement) return [];
-    const path = context.threadPath ?? pathBetween(context, this.position, context.player);
+    const lured = isLuredContext(context, attackContext);
+    const hasExplicitThreadPath = Array.isArray(context.threadPath) && context.threadPath.length >= 2;
     const moveBudget = !context.skipPlayerTurn && context.playerMoved === false ? 2 : 1;
+    if (hasExplicitThreadPath) {
+      return super.move({ ...context, path: context.threadPath, moveBudget });
+    }
+    if (!lured && hasGraphContext(context)) {
+      const firstPath = chooseTongueMovePlan(context, this.position, context.player);
+      const firstStep = super.move({ ...context, path: firstPath, moveBudget: 1 });
+      if (moveBudget <= 1 || !firstStep.length) return firstStep;
+      const lastCmd = firstStep.at(-1);
+      const landing = twistedDestination(context, lastCmd.to) || lastCmd.to;
+      if (landing === context.player) return firstStep;
+      const secondSmart = this.smartPathMove(context, { startId: landing, budget: 1, style: "aggressive", attackContext });
+      if (secondSmart?.length) return [...firstStep, ...secondSmart];
+      const secondPath = pathBetween(context, landing, context.player);
+      return [...firstStep, ...super.move({ ...context, hunter: landing, path: secondPath, moveBudget: 1 })];
+    }
+    const path = context.threadPath ?? pathBetween(context, this.position, context.player);
     return super.move({ ...context, path, moveBudget });
   }
 }
@@ -826,7 +1039,7 @@ export class B10Hunter extends AdvancedHunter {
     const position = candidates[Math.min(candidates.length - 1, Math.floor(random() * candidates.length))].id;
     return spawnCommand(unitId, "b10", position, { role });
   }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     const memory = this.memory(context); const commands = [];
     const turn = Number(context.turn || 1);
     const liveUnitIds = new Set((context.units || []).filter((unit) => unit?.alive !== false).map((unit) => unit.unitId));
@@ -840,9 +1053,27 @@ export class B10Hunter extends AdvancedHunter {
       const spawn = this.spawnCompanion(context, "b10-yu", "玉双剑");
       if (spawn) { commands.push(spawn); memory.b10YuSpawned = true; }
     }
-    commands.push(...pathCommands(context, this.position, context.player, 1));
-    for (const unit of context.units || []) {
-      if (unit.hunterId !== "b10" || unit.alive === false || !unit.unitId || unit.unitId === "primary") continue;
+    const companions = (context.units || []).filter((unit) => unit.hunterId === "b10" && unit.alive !== false && unit.unitId && unit.unitId !== "primary" && unit.position);
+    const lured = isLuredContext(context, attackContext);
+    if (!context.skipMovement && !lured && hasGraphContext(context) && companions.length > 0) {
+      const tmap = buildTacticalMap(context);
+      if (tmap.byId.has(this.position) && tmap.byId.has(context.player)) {
+        const specs = [
+          { unitId: "primary", position: this.position, budget: 1, lastNodeId: memory.aiLastNodes?.primary || null },
+          ...companions.map((unit) => ({
+            unitId: unit.unitId,
+            position: unit.position,
+            budget: 1,
+            lastNodeId: memory.aiLastNodes?.[unit.unitId] || null,
+          })),
+        ];
+        const coordinated = chooseCoordinatedMoves(tmap, context, specs);
+        if (coordinated.length) return [...commands, ...coordinated];
+      }
+    }
+    const primarySmart = this.smartPathMove(context, { budget: 1, style: "balanced", attackContext });
+    commands.push(...(primarySmart || pathCommands(context, this.position, context.player, 1)));
+    for (const unit of companions) {
       commands.push(...pathCommands(context, unit.position, context.player, 1, unit.unitId));
     }
     return commands;
@@ -866,7 +1097,53 @@ export class A1Hunter extends AdvancedHunter {
     if (action === "move") return Number(plannedMoveCount) >= 3 ? "move_b" : "move_a";
     return action;
   }
-  move(context = {}) { return straightReachableCommands(context, this.position, "primary"); }
+  move(context = {}, attackContext = context) {
+    if (context.skipMovement) return [];
+    const current = nodeById(context, this.position);
+    if (!current) return [];
+    if (!isLuredContext(context, attackContext) && hasGraphContext(context)) {
+      const tmap = buildTacticalMap(context);
+      const edges = context.edges || [];
+      const connected = (from, to) => edges.some((edge) => edge?.includes(from) && edge?.includes(to));
+      const straightRaysFrom = (fromId) => {
+        const origin = tmap.byId.get(fromId);
+        if (!origin) return [];
+        const results = [];
+        for (const [rowStep, columnStep] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+          let cursor = origin;
+          const chain = [];
+          while (true) {
+            const next = tmap.nodes.find((node) =>
+              Number(node.row ?? 0) - Number(cursor.row ?? 0) === rowStep
+              && Number(node.column ?? 0) - Number(cursor.column ?? 0) === columnStep
+              && connected(cursor.id, node.id));
+            if (!next) break;
+            chain.push(next.id);
+            results.push({ id: next.id, path: [fromId, ...chain] });
+            cursor = next;
+          }
+        }
+        return results;
+      };
+      const rays = straightRaysFrom(this.position);
+      if (rays.length && tmap.byId.has(context.player)) {
+        const chosen = chooseSpecialMobilityMove(tmap, context, {
+          startId: this.position,
+          playerId: context.player,
+          candidateGenerator: (fromId) => straightRaysFrom(fromId).map((item) => item.id),
+          lastNodeId: context.memory?.aiLastNodes?.primary || null,
+          maxSearchHops: 6,
+        });
+        const match = rays.find((item) => item.id === chosen);
+        if (match) {
+          return match.path.slice(1).map((to, index) => ({
+            type: "move", unitId: "primary", from: match.path[index], to, mode: "line", ignorePath: false, consumeMove: true,
+          }));
+        }
+      }
+    }
+    return straightReachableCommands(context, this.position, "primary");
+  }
 }
 
 export class A2Hunter extends AdvancedHunter {
@@ -938,8 +1215,37 @@ export class A2Hunter extends AdvancedHunter {
       );
     }
     const actingPosition = this.unitPosition(context, actingUnit);
-    commands.push(...pathCommands(movementContext, actingPosition, movementContext.player, context.moveBudget ?? 1, actingUnit));
-    const rangeCenter = this.unitPosition(context, actingUnit === "primary" ? "a2-second" : "primary");
+    const otherUnit = actingUnit === "primary" ? "a2-second" : "primary";
+    const rangeCenter = this.unitPosition(context, otherUnit);
+    const lured = isLuredContext(movementContext, context);
+    const smart = !context.skipMovement && !lured && hasGraphContext(movementContext) && actingPosition
+      ? (() => {
+        const tmap = buildTacticalMap(movementContext);
+        if (!tmap.byId.has(actingPosition) || !movementContext.player || !tmap.byId.has(movementContext.player)) return null;
+        const activeWarningSet = new Set(memory.a2RangeNodeIds || []);
+        const plan = choosePursuitPlan(tmap, movementContext, {
+          startId: actingPosition,
+          playerId: movementContext.player,
+          budget: Math.max(0, Math.floor(context.moveBudget ?? 1)),
+          unitId: actingUnit,
+          lastNodeId: memory.aiLastNodes?.[actingUnit] || null,
+          style: "gatekeeper",
+          extraBonusFn: (candidate, mapRef, intent) => {
+            // 2 回合炮击联动：行动的王移动后，其周围 20 格即为下下回合炮击圈，最大化覆盖玩家高概率去向
+            let bonus = 0;
+            const nextCannon = new Set(fixedTwentyNodeRange(movementContext, candidate.landing).map((n) => n.id));
+            for (const item of intent.playerNextDistribution) {
+              if (nextCannon.has(item.nodeId)) bonus += item.prob * 260;
+            }
+            if (activeWarningSet.size && activeWarningSet.has(candidate.landing)) bonus += 40;
+            if (rangeCenter && mapRef.dist(candidate.landing, rangeCenter) <= 1) bonus -= 140;
+            return bonus;
+          },
+        });
+        return plan?.commands || null;
+      })()
+      : null;
+    commands.push(...(smart || pathCommands(movementContext, actingPosition, movementContext.player, context.moveBudget ?? 1, actingUnit)));
     const rangeNodeIds = actingPosition && rangeCenter
       ? fixedTwentyNodeRange(context, rangeCenter).map((node) => node.id) : [];
     if (rangeNodeIds.length) commands.push({ type: "warning", unitId: actingUnit, rangeCenter, rangeNodeIds });
@@ -1170,7 +1476,18 @@ export class A5Hunter extends AdvancedHunter {
     // same-column attack lane, resolve the lethal attack and keep A-5 in
     // place for this turn instead of moving afterward.
     if (this.attack(attackContext).length) return [];
-    return super.move(context);
+    const smart = this.smartPathMove(context, {
+      budget: 1,
+      style: "aggressive",
+      attackContext,
+      attackChecker: (landingId, playerId, tmap) => tmap.sameRowOrCol(landingId, playerId),
+      threatZoneFn: (landingId, tmap) => {
+        const eff = tmap.byId.get(tmap.effectiveId(landingId)) || tmap.byId.get(landingId);
+        if (!eff) return new Set([landingId]);
+        return new Set(tmap.nodes.filter((n) => Number(n.row) === Number(eff.row) || Number(n.column) === Number(eff.column)).map((n) => n.id));
+      },
+    });
+    return smart || super.move(context);
   }
 }
 
@@ -1211,14 +1528,17 @@ export class A8Hunter extends AdvancedHunter {
   get code() { return "A-8"; }
   get name() { return "拟态机械"; }
   get description() { return "每回合沿路线移动1格；玩家使用加工品移动时，拟态机械可以使用相同的加工品移动"; }
-  move(context = {}) {
+  move(context = {}, attackContext = context) {
     const artifact = context.mimicArtifact || context.playerItemUse;
-    return artifact ? mimicArtifactMoveCommands(context, this.position, artifact, "primary", "A-8")
-      : pathCommands(context, this.position, context.player, 1);
+    if (artifact) {
+      return mimicArtifactMoveCommands(context, this.position, artifact, "primary", "A-8", { tactical: !isLuredContext(context, attackContext) });
+    }
+    const smart = this.smartPathMove(context, { budget: 1, style: "balanced", attackContext });
+    return smart || pathCommands(context, this.position, context.player, 1);
   }
 }
 
-export function mimicArtifactMoveCommands(context, position, artifact, unitId = "primary", source = "A-8", { consumeArtifact = true, targetPreference = "player", excludedNodeIds = [], stolen = false, remainingUses } = {}) {
+export function mimicArtifactMoveCommands(context, position, artifact, unitId = "primary", source = "A-8", { consumeArtifact = true, targetPreference = "player", excludedNodeIds = [], stolen = false, remainingUses, tactical = true } = {}) {
   if (!artifact || context.skipMovement) return [];
   const current = nodeById(context, position);
   if (!current) return [];
@@ -1232,7 +1552,7 @@ export function mimicArtifactMoveCommands(context, position, artifact, unitId = 
   }
   const targetContext = artifact === "m16" && !convertToShop ? { ...context, player: position } : context;
   const [target] = artifactMovePlan(targetContext, position, artifact, {
-    remainingUses, preference: targetPreference, excludedNodeIds, stolen,
+    remainingUses, preference: targetPreference, excludedNodeIds, stolen, tactical: tactical && artifact !== "m07",
   });
   if (!target) return [];
   const distance = Math.max(Math.abs(Number(target.row ?? 0) - Number(current.row ?? 0)), Math.abs(Number(target.column ?? 0) - Number(current.column ?? 0)));
@@ -1247,12 +1567,14 @@ export class A9Hunter extends AdvancedHunter {
   get code() { return "A-9"; }
   get name() { return "熔戈者，护王余火"; }
   get description() { return "一步追逐；封印玩家经过的位置，并在每次移动前后位置间形成直线火墙，穿越火墙会强制追猎"; }
-  move(context = {}) {
-    const commands = pathCommands(context, this.position, context.player, 1); const memory = this.memory(context);
+  move(context = {}, attackContext = context) {
+    const memory = this.memory(context);
     const { trail, wallEdges } = extendFirewallTrail(memory.burnedTrail || memory.burnedNodes || [], context.playerPath || []);
     memory.burnedTrail = trail;
     memory.burnedNodes = [...new Set([...(memory.burnedNodes || []), ...trail])];
     memory.firewallEdges = wallEdges;
+    const smart = this.smartPathMove(context, { budget: 1, style: "gatekeeper", attackContext });
+    const commands = smart || pathCommands(context, this.position, context.player, 1);
     if (memory.burnedNodes.length) commands.push({
       type: "effect", effect: "flame-mark", nodeIds: memory.burnedNodes,
       wallEdges, blockItemPath: true, persistent: true,

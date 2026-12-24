@@ -5,9 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>黑流树海 · 追猎辅助</title>
   <link rel="icon" type="image/png" href="assets/ui/lcb-icon.png">
-  <link rel="stylesheet" href="styles.css?v=20261206-terminal-upper-left-hd">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("lcb.ui-style");
+        var valid = ["rhine", "rhine-archival", "dark", "blue"];
+        if (saved === "original") return;
+        document.documentElement.dataset.uiStyle = valid.indexOf(saved) >= 0 ? saved : "rhine";
+      } catch (e) {
+        document.documentElement.dataset.uiStyle = "rhine";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css?v=20261223-ui-polish">
   <link rel="stylesheet" href="ui/field-guide.css?v=20261203-blue-depth">
-  <link rel="stylesheet" href="ui/rhine-theme.css?v=20261211-rhine-v2">
+  <link rel="stylesheet" href="ui/rhine-theme.css?v=20261223-rhine-v3">
 </head>
 <body>
   <svg class="rl-curve-backdrop" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
@@ -73,9 +85,9 @@
           <i class="rl-dot" aria-hidden="true"></i>
           <span id="rlSystemStatusText">SYS: NOMINAL</span>
         </span>
-        <button type="button" id="rlThemeModeSwitch" class="rl-mode-switch" aria-pressed="false" title="切换莱茵生命夜间观测台 / 日间档案室模式">
+        <button type="button" id="rlThemeModeSwitch" class="rl-mode-switch" aria-pressed="false" title="切换莱茵生命亮色 / 暗色模式">
           <span class="rl-mode-dot" aria-hidden="true"></span>
-          <span id="rlThemeModeLabel">OBS // 夜间</span>
+          <span id="rlThemeModeLabel">DARK // 暗色</span>
         </button>
         <button type="button" id="quickPasteSyncButton" class="primary-button" title="直接读取剪贴板图片并识别同步到地图">快捷粘贴</button>
         <button type="button" id="topStopLiveCaptureButton" class="secondary-button" hidden>断开窗口</button>
@@ -117,7 +129,7 @@
           <nav class="app-menubar" aria-label="主菜单">
             <details class="app-menu" name="main-menu"><summary>会话</summary><div class="app-menu-popover" role="menu">
               <button type="button" role="menuitem" id="returnToSaveMenu">保存并返回主界面</button>
-              <button type="button" role="menuitem" id="resetButton" title="重置玩家和追猎者">重置当前会话</button>
+              <button type="button" role="menuitem" id="resetButton" title="重置当前楼层的玩家和追猎者">重置当前楼层</button>
               <button type="button" role="menuitem" id="resetAllFloorsButton" class="is-danger">重置全部楼层…</button>
             </div></details>
             <button type="button" class="app-menu-direct-button" id="openOperatorPickerButton" data-open-dialog="operatorPickerDialog">角色</button>
@@ -131,7 +143,6 @@
             <details class="app-menu" name="main-menu"><summary>地图与工具</summary><div class="app-menu-popover" role="menu">
               <button type="button" role="menuitem" id="undoButton" title="撤销上一次已完成的移动" disabled>撤销上一步</button>
               <button type="button" role="menuitem" id="redoButton" title="重做刚刚撤销的移动" disabled>重做下一步</button>
-              <button type="button" role="menuitem" id="fitButton" title="将地图恢复到完整视图">完整地图视图</button>
               <button type="button" role="menuitem" id="mapFullscreenButton" title="全屏查看地图">地图窗口内全屏</button>
               <button type="button" role="menuitem" data-open-dialog="mapOptionsDialog">地图设置…</button>
               <button type="button" role="menuitem" data-open-dialog="uiStyleDialog">UI 风格…</button>
@@ -245,6 +256,7 @@
           </div>
           <div id="pursuitAlertBanner" class="pursuit-alert-banner" role="alert" aria-live="assertive" hidden>
             <span class="pursuit-alert-dot" aria-hidden="true"></span>
+            <div id="pursuitAlertAvatars" class="pursuit-alert-avatars" aria-hidden="true"></div>
             <div class="pursuit-alert-copy">
               <span class="pursuit-alert-code">DEF // PURSUIT TRIGGERED</span>
               <strong id="pursuitAlertTitle" class="pursuit-alert-title">追猎已触发</strong>
@@ -253,15 +265,26 @@
             <button type="button" id="pursuitAlertDismiss" class="pursuit-alert-dismiss" aria-label="关闭追猎动画与警戒横幅" title="关闭追猎动画与警戒横幅">×</button>
           </div>
           <div id="pursuitImpactOverlay" class="pursuit-impact-overlay" aria-hidden="true" hidden>
+            <div class="pursuit-impact-scrim" aria-hidden="true"></div>
+            <div class="pursuit-impact-laser" aria-hidden="true"></div>
             <div class="pursuit-impact-band">
               <div class="pursuit-impact-stripe pursuit-impact-stripe-top"></div>
+              <div class="pursuit-impact-accent-bar" aria-hidden="true"></div>
+              <div class="pursuit-impact-watermark" aria-hidden="true">PURSUIT</div>
+              <div class="pursuit-impact-sheen" aria-hidden="true"></div>
+              <button type="button" id="pursuitImpactDismiss" class="pursuit-impact-dismiss" aria-label="关闭追猎触发横幅" title="关闭追猎触发横幅">×</button>
               <div class="pursuit-impact-body">
-                <span class="pursuit-impact-kicker">RHINE LAB // DEF-ALERT · CODE RED</span>
-                <div class="pursuit-impact-headline">
-                  <span class="pursuit-impact-title">追猎触发</span>
-                  <span class="pursuit-impact-sub">PURSUIT TRIGGERED</span>
+                <div class="pursuit-impact-inner">
+                  <div id="pursuitImpactAvatars" class="pursuit-impact-avatars" aria-hidden="true"></div>
+                  <div class="pursuit-impact-text">
+                    <span class="pursuit-impact-kicker">RHINE LAB // DEF-ALERT · CODE RED</span>
+                    <div class="pursuit-impact-headline">
+                      <span class="pursuit-impact-title">追猎触发</span>
+                      <span class="pursuit-impact-sub">PURSUIT TRIGGERED</span>
+                    </div>
+                    <p id="pursuitImpactMeta" class="pursuit-impact-meta">追猎已触发 · 本层结束</p>
+                  </div>
                 </div>
-                <p id="pursuitImpactMeta" class="pursuit-impact-meta">追猎已触发 · 本层结束</p>
               </div>
               <div class="pursuit-impact-stripe pursuit-impact-stripe-bottom"></div>
             </div>
@@ -555,8 +578,8 @@
     <h2 id="uiStyleTitle">UI 风格</h2>
     <label class="picker-field">配色
       <select id="uiStyle" class="hunter-select">
-        <option value="rhine" selected>莱茵生命 · 夜间观测台</option>
-        <option value="rhine-archival">莱茵生命 · 日间档案室</option>
+        <option value="rhine" selected>莱茵生命 · 哑光暗色</option>
+        <option value="rhine-archival">莱茵生命 · 洁净亮色</option>
         <option value="original">原配色</option>
         <option value="dark">黑底白字</option>
         <option value="blue">蓝影</option>
@@ -765,6 +788,31 @@
       <svg class="gacha-intrusive-pointer" viewBox="0 0 114 116" aria-hidden="true">
         <path d="M 57 31 L 84 58 L 57 85 L 30 58 Z"/>
       </svg>
+    </div>
+  </dialog>
+  <dialog id="hunterRevealDialog" class="hunter-reveal-dialog" aria-labelledby="hunterRevealName">
+    <div class="hunter-reveal-shell">
+      <svg class="hunter-reveal-calibrator" viewBox="0 0 480 12" fill="none" aria-hidden="true">
+        <path class="hunter-reveal-calibrator-line" pathLength="1" d="M2 6 H452 L462 2 H478" />
+        <rect x="0" y="3" width="6" height="6" rx="1" fill="var(--rl-accent-signal, #E85D1F)" />
+      </svg>
+      <button type="button" id="hunterRevealClose" class="dialog-close hunter-reveal-close" data-close-dialog aria-label="关闭追猎者详情">×</button>
+      <header class="hunter-reveal-header">
+        <div id="hunterRevealAvatars" class="hunter-reveal-avatars" aria-hidden="true"></div>
+        <div class="hunter-reveal-heading">
+          <span id="hunterRevealMeta" class="hunter-reveal-meta">第 3 层 · 本轮追猎者</span>
+          <h2 id="hunterRevealName" class="hunter-reveal-name">AMa-10</h2>
+          <span id="hunterRevealGrade" class="hunter-reveal-grade">A 级追猎者</span>
+        </div>
+      </header>
+      <section class="hunter-reveal-rule-box" aria-label="追猎者机制">
+        <span class="hunter-reveal-rule-label">核心机制</span>
+        <p id="hunterRevealDescription" class="hunter-reveal-description"></p>
+      </section>
+      <footer class="hunter-reveal-footer">
+        <span class="hunter-reveal-hint">点击空白虚化区域或按 Esc 关闭</span>
+        <button type="button" id="hunterRevealConfirm" class="primary-button">知晓并部署</button>
+      </footer>
     </div>
   </dialog>
   <dialog id="recognitionDialog" class="recognition-dialog recognition-console" aria-labelledby="recognitionTitle">

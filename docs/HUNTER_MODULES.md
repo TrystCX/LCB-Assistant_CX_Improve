@@ -16,6 +16,8 @@
 - `hunters/JetHunter.mjs`：喷气人，地面沿线移动与空中八方向移动交替，并在起飞/落地阶段返回转换动画。
 - `hunters/KnightHunter.mjs`：B-8 最后的骑士，按节点坐标执行真正的马走日跳跃；`hunters/DiceHunter.mjs`：B-2 震风虫，随机步数示例规则。
 - `hunters/AdvancedHunters.mjs`：C-2～C-8、B-3～B-7、B-9～B-10、A-1～A-10 与 S 的声明式规则实现；同族薄包装文件保持一追猎者一模块的导入约定。
+- `hunters/Ama10Hunter.mjs`：A-17 `AMa-10` 独立规则模块，基于 4 层 Alpha-Beta 追逃博弈与 13 格信号维系区脱离结算。
+- `hunters/tactical-ai.mjs`：全主动移动 BOSS 共用的统一战术博弈内核（地图拓扑与曲折密道精确耗步、玩家 AP 与空地连穿意图预测、堵门与资源封锁评分、严格走满步数枚举、多单位协同合围与特殊位移图多步搜索）。
 - `hunters/index.mjs`：唯一注册入口，导出 `HUNTER_CLASSES`、`HUNTER_DEFINITIONS`、`hunterDefinition()` 和 `createHunter()`。
 
 ## 运行时接口

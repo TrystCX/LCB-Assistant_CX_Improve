@@ -10804,6 +10804,176 @@
           }
         }
       }
+    },
+    "ama10": {
+      "displayName": "AMa-10",
+      "animations": {
+        "idle": {
+          "path": "enemies/ama10/idle_outlined_343.webm",
+          "mime": "video/webm",
+          "sourceName": "idle",
+          "sourceAsset": "论外/AMa-10/AMa-10-默认-战斗-Idle-x1.webm",
+          "outlineProcessed": true,
+          "loop": true,
+          "groundAnchor": {
+            "x": 193.9173,
+            "y": 363.4286,
+            "width": 384,
+            "height": 384
+          },
+          "spriteScale": 0.73301883,
+          "modelViewport": [
+            -4.18287,
+            373.9892,
+            837.73581
+          ]
+        },
+        "move": {
+          "path": "enemies/ama10/move_outlined_343.webm",
+          "mime": "video/webm",
+          "sourceName": "move",
+          "sourceAsset": "论外/AMa-10/AMa-10-默认-战斗-Move-x1.webm",
+          "outlineProcessed": true,
+          "loop": true,
+          "groundAnchor": {
+            "x": 196.2334,
+            "y": 358.1911,
+            "width": 384,
+            "height": 384
+          },
+          "spriteScale": 0.86076575,
+          "modelViewport": [
+            -10.84506,
+            425.74894,
+            983.73229
+          ]
+        },
+        "attack": {
+          "path": "enemies/ama10/attack_outlined_343.webm",
+          "mime": "video/webm",
+          "sourceName": "attack",
+          "sourceAsset": "论外/AMa-10/AMa-10-默认-战斗-Attack-x1.webm",
+          "outlineProcessed": true,
+          "groundAnchor": {
+            "x": 198.0165,
+            "y": 363.4286,
+            "width": 384,
+            "height": 384
+          },
+          "spriteScale": 0.74558084,
+          "modelViewport": [
+            -13.35064,
+            380.39839,
+            852.09239
+          ]
+        },
+        "skill_begin": {
+          "path": "enemies/ama10/skill_begin_outlined_343.webm",
+          "mime": "video/webm",
+          "sourceName": "skill_begin",
+          "sourceAsset": "论外/AMa-10/AMa-10-默认-战斗-Skill_Begin-x1.webm",
+          "outlineProcessed": true,
+          "groundAnchor": {
+            "x": 194.8835,
+            "y": 363.4286,
+            "width": 384,
+            "height": 384
+          },
+          "spriteScale": 0.77012698,
+          "modelViewport": [
+            -6.609,
+            392.92193,
+            880.14512
+          ]
+        },
+        "skill_loop": {
+          "path": "enemies/ama10/skill_loop_outlined_343.webm",
+          "mime": "video/webm",
+          "sourceName": "skill_loop",
+          "sourceAsset": "论外/AMa-10/AMa-10-默认-战斗-Skill_Loop-x1.webm",
+          "outlineProcessed": true,
+          "loop": true,
+          "groundAnchor": {
+            "x": 192.9989,
+            "y": 363.4286,
+            "width": 384,
+            "height": 384
+          },
+          "spriteScale": 0.7297313,
+          "modelViewport": [
+            -2.16942,
+            372.31189,
+            833.97863
+          ]
+        },
+        "skill_end": {
+          "path": "enemies/ama10/skill_end_outlined_343.webm",
+          "mime": "video/webm",
+          "sourceName": "skill_end",
+          "sourceAsset": "论外/AMa-10/AMa-10-默认-战斗-Skill_End-x1.webm",
+          "outlineProcessed": true,
+          "groundAnchor": {
+            "x": 200.835,
+            "y": 363.4286,
+            "width": 384,
+            "height": 384
+          },
+          "spriteScale": 0.75835213,
+          "modelViewport": [
+            -19.94057,
+            386.91435,
+            866.68815
+          ]
+        },
+        "start": {
+          "path": "enemies/ama10/start_outlined_343.webm",
+          "mime": "video/webm",
+          "sourceName": "start",
+          "sourceAsset": "论外/AMa-10/AMa-10-默认-战斗-Start-x1.webm",
+          "outlineProcessed": true,
+          "groundAnchor": {
+            "x": 195.6256,
+            "y": 363.4286,
+            "width": 384,
+            "height": 384
+          },
+          "spriteScale": 0.89325867,
+          "modelViewport": [
+            -9.63866,
+            455.74422,
+            1020.86705
+          ]
+        },
+        "die": {
+          "path": "enemies/ama10/die_outlined_343.webm",
+          "mime": "video/webm",
+          "sourceName": "die",
+          "sourceAsset": "论外/AMa-10/AMa-10-默认-战斗-Die-x1.webm",
+          "outlineProcessed": true,
+          "groundAnchor": {
+            "x": 189.6901,
+            "y": 357.4703,
+            "width": 384,
+            "height": 384
+          },
+          "spriteScale": 0.77175542,
+          "modelViewport": [
+            5.30562,
+            380.06724,
+            882.00619
+          ]
+        }
+      },
+      "avatar": {
+        "path": "enemies/ama10/avatar.png",
+        "mime": "image/png"
+      },
+      "avatars": [
+        {
+          "path": "enemies/ama10/avatar.png",
+          "mime": "image/png"
+        }
+      ]
     }
   },
   "operators": {

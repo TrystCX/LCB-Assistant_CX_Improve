@@ -1,5 +1,11 @@
 import { gridRangeNodes } from "./grid-ranges.mjs";
 import { NODE_RECOGNITION_CONFIG } from "../recognition/node-matcher.mjs";
+import {
+  TACTICAL_INFINITY,
+  buildTacticalMap,
+  computeGatekeepingScore,
+  predictPlayerIntent,
+} from "./tactical-ai.mjs";
 
 const nodeTypesByLabel = new Map(NODE_RECOGNITION_CONFIG.templates.flatMap(({ displayName, aliases, semanticType }) =>
   [displayName, ...aliases].map((name) => [name, semanticType])));
@@ -138,7 +144,7 @@ function artifactTargetComparator(context, position, preference) {
 // so gaps in the map cannot turn an unlimited-use route into a valid shortcut.
 export function artifactMovePlan(context, position, artifact, {
   remainingUses = MOVEMENT_ARTIFACTS.find((item) => item.id === artifact)?.uses ?? 0,
-  preference = "player", excludedNodeIds = [], stolen = false,
+  preference = "player", excludedNodeIds = [], stolen = false, tactical = false,
 } = {}) {
   if (!Number.isInteger(remainingUses) || remainingUses <= 0) return [];
   const nodes = context.nodes || [];
@@ -166,6 +172,105 @@ export function artifactMovePlan(context, position, artifact, {
   const distance = preference === "geometry"
     ? (node) => player ? Math.hypot(node.row - player.row, node.column - player.column) : Number.MAX_SAFE_INTEGER
     : (node) => Number(context.lineDistances?.[node.id] ?? Number.MAX_SAFE_INTEGER);
+
+  if (tactical && context.player && byId.has(context.player)) {
+    const tmap = buildTacticalMap(context);
+    const intent = predictPlayerIntent(tmap, context, { playerId: context.player });
+    const compareFirst = artifactTargetComparator(context, position, preference);
+
+    // 预构建整图反向位移步数表（一次 BFS 替代重复计算，确保 44 节点大地图 < 2ms/turn）
+    const reverseAdj = new Map(nodes.map((node) => [node.id, []]));
+    for (const node of nodes) {
+      if (node.disabled === true || node.blocked === true || excluded.has(node.id)) continue;
+      for (const next of candidatesAt(node.id)) {
+        reverseAdj.get(next.id)?.push(node.id);
+      }
+    }
+    const minHops = new Map([[context.player, 0]]);
+    const bfsQueue = [context.player];
+    let bfsHead = 0;
+    while (bfsHead < bfsQueue.length) {
+      const cur = bfsQueue[bfsHead++];
+      const d = minHops.get(cur);
+      if (d >= 5) continue;
+      for (const prev of reverseAdj.get(cur) || []) {
+        if (minHops.has(prev)) continue;
+        minHops.set(prev, d + 1);
+        bfsQueue.push(prev);
+      }
+    }
+
+    // 1) 若剩余次数内可直接命中玩家：优先用最少次数命中（第一步按 compareFirst 贴近玩家）
+    const hitSearch = (from, uses, pathAcc) => {
+      if (uses <= 0) return null;
+      const cands = candidatesAt(from);
+      const direct = cands.find((n) => n.id === context.player);
+      if (direct) return [...pathAcc, direct];
+      if (uses === 1) return null;
+      const curHops = minHops.get(from) ?? TACTICAL_INFINITY;
+      const compareHere = artifactTargetComparator(context, from, preference);
+      const closer = cands
+        .filter((n) => (minHops.get(n.id) ?? TACTICAL_INFINITY) < curHops && (minHops.get(n.id) ?? TACTICAL_INFINITY) <= uses - 1)
+        .sort(compareHere);
+      for (const next of closer) {
+        const res = hitSearch(next.id, uses - 1, [...pathAcc, next]);
+        if (res) return res;
+      }
+      return null;
+    };
+    const fastHit = hitSearch(position, remainingUses, []);
+    if (fastHit) return fastHit;
+
+    // 2) 完整剩余次数 DP：严守有限次数下终点距离最优契约，并以战术覆盖度/堵门打破近距离平局
+    const bestByUses = new Map();
+    const resolveBest = (from, uses) => {
+      if (!uses) return [];
+      const key = `${from}|${uses}`;
+      if (bestByUses.has(key)) return bestByUses.get(key);
+      const cands = candidatesAt(from);
+      if (!cands.length) { bestByUses.set(key, []); return []; }
+      const compareHere = artifactTargetComparator(context, from, preference);
+      const plans = cands.map((next) => [next, ...(next.id === context.player ? [] : resolveBest(next.id, uses - 1))]);
+      plans.sort((first, second) => {
+        const firstHit = first.at(-1).id === context.player;
+        const secondHit = second.at(-1).id === context.player;
+        if (firstHit !== secondHit) return firstHit ? -1 : 1;
+        if (firstHit) return first.length - second.length || compareHere(first[0], second[0]);
+        if (second.length !== first.length) return second.length - first.length;
+        const distDiff = distance(first.at(-1)) - distance(second.at(-1));
+        if (Math.abs(distDiff) > 1e-9) return distDiff;
+        const hopsA = minHops.get(first.at(-1).id) ?? TACTICAL_INFINITY;
+        const hopsB = minHops.get(second.at(-1).id) ?? TACTICAL_INFINITY;
+        if (hopsA !== hopsB) return hopsA - hopsB;
+        return compareHere(first[0], second[0]);
+      });
+      // 在根目录仅对终点距离最优的一小批平局候选叠加堵门/覆盖度评分，兼顾智能与极速
+      let result = plans[0] || [];
+      if (from === position && uses === remainingUses && plans.length > 1) {
+        const bestEnd = result.at(-1);
+        const bestDist = distance(bestEnd);
+        const bestLen = result.length;
+        const tied = plans.filter((p) => p.length === bestLen && Math.abs(distance(p.at(-1)) - bestDist) <= 1e-9).slice(0, 8);
+        if (tied.length > 1) {
+          const scoreTie = (plan) => {
+            const end = plan.at(-1);
+            const nextReach = new Set(candidatesAt(end.id).map((cand) => cand.id));
+            let coverage = 0;
+            for (const item of intent.playerNextDistribution) {
+              if (item.nodeId === end.id || nextReach.has(item.nodeId)) coverage += item.prob * 280;
+            }
+            return coverage + computeGatekeepingScore(tmap, intent, context.player, new Set([end.id])) * 0.7;
+          };
+          tied.sort((a, b) => scoreTie(b) - scoreTie(a) || compareFirst(a[0], b[0]));
+          result = tied[0];
+        }
+      }
+      bestByUses.set(key, result);
+      return result;
+    };
+    return resolveBest(position, remainingUses);
+  }
+
   const plansByUses = new Map();
   const bestPlan = (from, uses) => {
     if (!uses) return [];

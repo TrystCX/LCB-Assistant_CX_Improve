@@ -5,6 +5,13 @@ import { BEAST_ARTIFACT_IDS, BEAST_FOOT, rollBeastArtifact } from "./artifact-ra
 import { centerSymmetricNode, oppositePlayerMovementNode } from "./center-symmetry.mjs";
 import { gridRangeNodes } from "./grid-ranges.mjs";
 import { terminalWaveRow } from "../effects/terminal-wave.mjs?v=20261206-kingdom-wave";
+import {
+  buildTacticalMap,
+  chooseCoordinatedMoves,
+  choosePursuitPlan,
+  hasGraphContext,
+  isLuredContext,
+} from "./tactical-ai.mjs";
 
 function nodesOf(context) { return Array.isArray(context.nodes) ? context.nodes : []; }
 function memoryOf(context) { return context.memory && typeof context.memory === "object" ? context.memory : {}; }
@@ -85,10 +92,11 @@ export function createRosterHunterClass(profile) {
         && memory.fangDemandTurn !== turn && !memory.fangItemDemandPending;
     }
 
-    move(context = {}) {
+    move(context = {}, attackContext = context) {
       const commands = [];
       const turn = Number(context.turn || this.steps || 0);
       const memory = context.memory && typeof context.memory === "object" ? context.memory : {};
+      const lured = isLuredContext(context, attackContext);
       if (profile.guessGame && (memory.zubaSolved || memory.pursuitTriggered
         || (turn > 0 && Number(context.ap ?? 8) <= 0) || Number(memory.zubaGuessesLeft ?? 3) <= 0)) return [];
       if (profile.laser) {
@@ -119,7 +127,17 @@ export function createRosterHunterClass(profile) {
       }
 
       if (profile.kingdomAura) {
-        const routeMoves = moveAlongRoute(context, this.position, context.player, 1);
+        const smart = this.smartPathMove(context, {
+          budget: 1,
+          style: "gatekeeper",
+          attackContext,
+          threatZoneFn: (landingId, tmap) => new Set(gridRangeNodes(tmap.nodes, tmap.effectiveId(landingId), 8).map((n) => n.id)),
+          extraBonusFn: (plan, tmap) => {
+            const aura = gridRangeNodes(tmap.nodes, tmap.effectiveId(plan.landing), 8).map((n) => n.id);
+            return aura.includes(context.player) ? 180 : 0;
+          },
+        });
+        const routeMoves = smart || moveAlongRoute(context, this.position, context.player, 1);
         const move = routeMoves.at(-1);
         const centerNodeId = move && move.mode !== "portal" ? this.twistedDestination(context, move.to) || move.to : move?.to || this.position;
         const nodeIds = gridRangeNodes(nodesOf(context), centerNodeId, 8).map((node) => node.id);
@@ -133,17 +151,35 @@ export function createRosterHunterClass(profile) {
         const artifact = known ? planned : rollBeastArtifact(randomOf(context), context.artifactWeights);
         memory.lastRandomArtifact = artifact;
         memory.lastRandomArtifactOffered = !known;
-        if (artifact === BEAST_FOOT) return moveAlongRoute(context, this.position, context.player, 1)
-          .map((command) => !known ? { ...command, random: true } : command);
-        return mimicArtifactMoveCommands(context, this.position, artifact, "primary", profile.name)
+        if (artifact === BEAST_FOOT) {
+          const smart = this.smartPathMove(context, { budget: 1, style: "balanced", attackContext });
+          const moves = smart || moveAlongRoute(context, this.position, context.player, 1);
+          return moves.map((command) => !known ? { ...command, random: true } : command);
+        }
+        return mimicArtifactMoveCommands(context, this.position, artifact, "primary", profile.name, { tactical: !lured })
           .map((command) => command.type === "move" && !known ? { ...command, random: true } : command);
       }
       if (profile.hiddenUnitCount) {
-        const commands = moveAlongRoute(context, this.position, context.player, 1);
-        for (const unit of context.units || []) {
-          if (unit.hunterId === profile.id && unit.unitId !== "primary" && unit.alive !== false && unit.position) {
-            commands.push(...moveAlongRoute(context, unit.position, context.player, 1, unit.unitId));
+        const extras = (context.units || []).filter((unit) => unit.hunterId === profile.id && unit.unitId !== "primary" && unit.alive !== false && unit.position);
+        if (!context.skipMovement && !lured && hasGraphContext(context) && extras.length > 0) {
+          const tmap = buildTacticalMap(context);
+          if (tmap.byId.has(this.position) && tmap.byId.has(context.player)) {
+            const specs = [
+              { unitId: "primary", position: this.position, budget: 1, lastNodeId: memory.aiLastNodes?.primary || null },
+              ...extras.map((unit) => ({
+                unitId: unit.unitId,
+                position: unit.position,
+                budget: 1,
+                lastNodeId: memory.aiLastNodes?.[unit.unitId] || null,
+              })),
+            ];
+            const coordinated = chooseCoordinatedMoves(tmap, context, specs);
+            if (coordinated.length) return coordinated;
           }
+        }
+        const commands = moveAlongRoute(context, this.position, context.player, 1);
+        for (const unit of extras) {
+          commands.push(...moveAlongRoute(context, unit.position, context.player, 1, unit.unitId));
         }
         return commands;
       }
@@ -184,7 +220,7 @@ export function createRosterHunterClass(profile) {
       if (profile.hazardColumns === "left-to-right") return this.moveColumnHazard(context, memory, turn, "blackSnakeLanes", "black-snake-fire", "column");
       if (profile.hazardRows === "top-to-bottom") return this.moveRowHazard(context, memory, turn, "terminalWaves", "terminal-wave", "row");
       if (profile.mirrorPlayer) return this.moveMirror(context, memory, turn);
-      if (profile.structurePrinciple) return this.moveMechanist(context, memory, turn);
+      if (profile.structurePrinciple) return this.moveMechanist(context, memory, turn, attackContext);
       const mode = profile.moveMode || "path";
       if (mode === "static") return commands;
       if (mode === "random-global") return [...commands, ...this.moveByMode(context, mode, 1)];
@@ -192,7 +228,9 @@ export function createRosterHunterClass(profile) {
         const path = Array.isArray(context.path) ? context.path : [];
         return path.length > 1 ? [...commands, { type: "move", from: this.position, to: path[1], mode: "path", consumeMove: true }] : commands;
       }
-      return [...commands, ...super.move({ ...context, moveBudget: profile.moves ?? context.moveBudget })];
+      const budget = Math.max(0, Math.floor(profile.moves ?? context.moveBudget ?? 1));
+      const smart = budget > 0 ? this.smartPathMove(context, { budget, style: "balanced", attackContext }) : null;
+      return [...commands, ...(smart || super.move({ ...context, moveBudget: profile.moves ?? context.moveBudget }))];
     }
 
     attack(context = {}) {
@@ -314,19 +352,57 @@ export function createRosterHunterClass(profile) {
       return commands;
     }
 
-    moveMechanist(context, memory, turn) {
-      const commands = moveAlongRoute(context, this.position, context.player, 1);
+    moveMechanist(context, memory, turn, attackContext = context) {
+      const commands = [];
+      const lured = isLuredContext(context, attackContext);
       const partnerPosition = unitPosition(context, "mechanist-partner");
+      const previousTurn = Math.max(0, turn - Number(!context.primaryStunned));
+      const partnerStunned = context.stunnedUnits?.has("mechanist-partner");
+      let partnerBudget = 0;
       if (partnerPosition) {
-        const previousTurn = Math.max(0, turn - Number(!context.primaryStunned));
-        const partnerStunned = context.stunnedUnits?.has("mechanist-partner");
         const partnerTurn = Number(memory.mechanistPartnerTurns ?? previousTurn) + Number(!partnerStunned);
         memory.mechanistPartnerTurns = partnerTurn;
         if (!partnerStunned && partnerTurn > 1) {
+          partnerBudget = partnerTurn - 1;
           commands.push({ type: "effect", effect: "mechanist-partner-mobile", unitId: "mechanist-partner" });
-          commands.push(...moveAlongRoute(context, partnerPosition, context.player, partnerTurn - 1, "mechanist-partner"));
         }
       }
+
+      const activeCrossTarget = memory.mechanistTarget ? nodesOf(context).find((n) => n.id === memory.mechanistTarget) : null;
+      const crossHazardBonus = (plan, tmap) => {
+        if (!activeCrossTarget) return 0;
+        // 尽量避免堵死十字星内，反而将玩家往十字星行列内驱赶
+        const playerNode = tmap.byId.get(context.player);
+        if (!playerNode) return 0;
+        const playerInCross = Number(playerNode.row) === Number(activeCrossTarget.row) || Number(playerNode.column) === Number(activeCrossTarget.column);
+        return playerInCross ? 120 : 0;
+      };
+
+      if (!context.skipMovement && !lured && hasGraphContext(context) && partnerPosition && partnerBudget > 0) {
+        const tmap = buildTacticalMap(context);
+        if (tmap.byId.has(this.position) && tmap.byId.has(partnerPosition) && tmap.byId.has(context.player)) {
+          const coordinated = chooseCoordinatedMoves(tmap, context, [
+            { unitId: "primary", position: this.position, budget: 1, lastNodeId: memory.aiLastNodes?.primary || null },
+            { unitId: "mechanist-partner", position: partnerPosition, budget: partnerBudget, lastNodeId: memory.aiLastNodes?.["mechanist-partner"] || null },
+          ]);
+          if (coordinated.length) commands.push(...coordinated);
+          else {
+            commands.push(...moveAlongRoute(context, this.position, context.player, 1));
+            commands.push(...moveAlongRoute(context, partnerPosition, context.player, partnerBudget, "mechanist-partner"));
+          }
+        } else {
+          commands.push(...moveAlongRoute(context, this.position, context.player, 1));
+          commands.push(...moveAlongRoute(context, partnerPosition, context.player, partnerBudget, "mechanist-partner"));
+        }
+      } else {
+        const primarySmart = this.smartPathMove(context, { budget: 1, style: "balanced", attackContext, extraBonusFn: crossHazardBonus });
+        commands.push(...(primarySmart || moveAlongRoute(context, this.position, context.player, 1)));
+        if (partnerPosition && partnerBudget > 0) {
+          const partnerSmart = this.smartPathMove(context, { startId: partnerPosition, unitId: "mechanist-partner", budget: partnerBudget, style: "aggressive", attackContext, extraBonusFn: crossHazardBonus });
+          commands.push(...(partnerSmart || moveAlongRoute(context, partnerPosition, context.player, partnerBudget, "mechanist-partner")));
+        }
+      }
+
       if (context.primaryStunned) return commands;
       if (memory.mechanistTarget && Number(memory.mechanistDueTurn) === turn) {
         commands.push({ type: "effect", effect: "mechanist-star", nodeId: memory.mechanistTarget, turn, active: true, expiresTurn: turn });

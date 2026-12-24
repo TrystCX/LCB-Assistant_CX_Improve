@@ -27,4 +27,15 @@ export class DiceHunter extends HunterBase {
   get color() { return "blue"; }
   rollMoveDistance(random = Math.random) { return rollDiceMoveDistance(random); }
   movesThisTurn(random = Math.random) { return this.rollMoveDistance(random); }
+
+  move(context = {}, attackContext = context) {
+    const budget = Math.max(0, Math.floor(context.moveBudget ?? this.movesThisTurn()));
+    if (budget <= 0 || context.skipMovement) return [];
+    const smart = this.smartPathMove(context, {
+      budget,
+      style: budget >= 3 ? "aggressive" : "balanced",
+      attackContext,
+    });
+    return smart || super.move({ ...context, moveBudget: budget });
+  }
 }
